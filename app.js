@@ -1,16 +1,57 @@
 // Interface de « Présentations » (web). Le travail se fait dans ce navigateur : aucun envoi.
 import * as M from "./moteur.js";
 
-const VERSION = "web 1.0";
+const VERSION = "Version web 1.1";
 const CREDITS = "© 2026 David Akpan · Tous droits réservés";
 const EMPREINTE_CREDITS = "f9916e8047e13f54f09c2c792f1b73393b6ae708cb8035b679de0d9ae00b5f80";
 const PDFJS = "https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/";
 const TESSERACT = "https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js";
 
+// ---------- utilisateurs : chacun a ses modèles, sa mémoire, ses réglages, sa bibliothèque (pas de mot de passe) ----------
+const LOGOS = {
+  note: '<path d="M38 12v28a9 9 0 1 1-5-8V18l-14 3v23a9 9 0 1 1-5-8V16z" fill="#fff"/>',
+  etoile: '<path d="M32 6l7.6 16.4 17.9 2.1-13.2 12.2 3.5 17.7L32 45.5 16.2 54.4l3.5-17.7L6.5 24.5l17.9-2.1z" fill="#fff"/>',
+  micro: '<rect x="23" y="6" width="18" height="30" rx="9" fill="#fff"/><path d="M15 30a17 17 0 0 0 34 0M32 47v10M22 57h20" stroke="#fff" stroke-width="5" fill="none" stroke-linecap="round"/>',
+  couronne: '<path d="M8 22l12 10 12-18 12 18 12-10-5 28H13z" fill="#fff"/><rect x="13" y="52" width="38" height="6" rx="2" fill="#fff"/>',
+};
+const UTILISATEURS = [
+  { nom: "David", couleur: "#0a84ff", logo: "note" },
+  { nom: "Céline", couleur: "#ff375f", logo: "etoile" },
+  { nom: "Thomas", couleur: "#30d158", logo: "micro" },
+  { nom: "Zack", couleur: "#ff9f0a", logo: "couronne" },
+];
+let moi = null;
+const cle = (k) => `${moi.nom}:${k}`;
+const lire = (k, defaut) => JSON.parse(localStorage.getItem(cle(k)) || JSON.stringify(defaut));
+const ecrire = (k, v) => localStorage.setItem(cle(k), JSON.stringify(v));
+const avatar = (u, classe = "avatar") => `<span class="${classe}" style="background:${u.couleur}"><svg viewBox="0 0 64 64">${LOGOS[u.logo]}</svg></span>`;
+
 const $ = (id) => document.getElementById(id);
-const reglages = JSON.parse(localStorage.getItem("reglages") || "{}");
-const etat = { chants: [], courant: -1, modeles: JSON.parse(localStorage.getItem("modeles") || "[]") }; // modeles : .pro en base64
-const memoire = () => JSON.parse(localStorage.getItem("ia_memoire") || "[]");
+const etat = { chants: [], courant: -1, modeles: [] }; // modeles : .pro en base64
+const memoire = () => lire("ia_memoire", []);
+
+function montrerQui() {
+  $("profils").innerHTML = "";
+  for (const u of UTILISATEURS) {
+    const b = document.createElement("button");
+    b.innerHTML = avatar(u) + `<span>${u.nom}</span>`;
+    b.addEventListener("click", () => choisirUtilisateur(u));
+    $("profils").append(b);
+  }
+  $("qui").hidden = false;
+}
+
+function choisirUtilisateur(u) {
+  moi = u;
+  $("qui").hidden = true;
+  $("profil").innerHTML = avatar(u, "avatar mini") + `<span>${u.nom}<br><small class="doux">Changer</small></span>`;
+  const r = lire("reglages", {});
+  $("par-diapo").value = r.parDiapo || 2; $("taille").value = r.taille || 140; $("maj").checked = !!r.maj;
+  etat.modeles = lire("modeles", []); etat.chants = []; etat.courant = -1;
+  $("choix").replaceChildren(); $("editeur").value = ""; $("apercu").replaceChildren();
+  afficherModele(); afficherBiblio();
+  info(`Bonjour ${u.nom} ! ① Ouvrez un ou plusieurs PDF de chants. Tout reste sur cet appareil.`);
+}
 
 // ---------- crédits protégés ----------
 async function verifierCredits() {
@@ -22,6 +63,13 @@ async function verifierCredits() {
   }
   $("credits").textContent = CREDITS;
   $("version").textContent = VERSION;
+}
+
+// ---------- pages ----------
+function allerA(page) {
+  document.querySelectorAll(".onglet").forEach((b) => b.classList.toggle("actif", b.dataset.page === page));
+  document.querySelectorAll(".page").forEach((s) => (s.hidden = s.id !== `page-${page}`));
+  if (page === "biblio") afficherBiblio();
 }
 
 // ---------- mesure et rendu, comme le modèle ProPresenter ----------
@@ -71,7 +119,7 @@ function apercuPlusTard() { clearTimeout(attenteApercu); attenteApercu = setTime
 
 function apercu() {
   if (etat.courant >= 0) etat.chants[etat.courant].texte = $("editeur").value;
-  const zone = $("apercu"), frag = document.createDocumentFragment();
+  const frag = document.createDocumentFragment();
   let n = 0, trop = 0;
   for (const [etiq, diapos] of M.diaposFinales($("editeur").value, mesure, { majuscules: $("maj").checked })) {
     for (const d of diapos) {
@@ -86,11 +134,11 @@ function apercu() {
       frag.append(bloc);
     }
   }
-  zone.replaceChildren(frag);
+  $("apercu").replaceChildren(frag);
   if (trop) info(`${trop} diapo(s) dépassent 3 lignes (encadrées en rouge) : coupez-les avec une ligne vide.`, true);
 }
 
-function info(texte, erreur = false) { $("info").textContent = texte; $("info").classList.toggle("erreur", erreur); }
+function info(texte, erreur = false, id = "info") { $(id).textContent = texte; $(id).classList.toggle("erreur", erreur); }
 function attente(texte) { $("attente").hidden = !texte; if (texte) $("attente-texte").textContent = texte; }
 
 // ---------- lecture des PDF ----------
@@ -102,6 +150,7 @@ async function chargerPdfjs() {
   }
   return pdfjs;
 }
+const ouvrirPdf = async (fichier) => (await chargerPdfjs()).getDocument({ data: new Uint8Array(await fichier.arrayBuffer()) }).promise;
 
 async function lignesPage(page) { // lignes du texte, '' quand l'écart vertical trahit une ligne vide
   const contenu = await page.getTextContent();
@@ -131,8 +180,7 @@ async function ocrPage(page) { // PDF scanné : lecture de l'image (plus lent)
 }
 
 async function lirePdf(fichier) {
-  const lib = await chargerPdfjs();
-  const doc = await lib.getDocument({ data: new Uint8Array(await fichier.arrayBuffer()) }).promise;
+  const doc = await ouvrirPdf(fichier);
   let lignes = [], ocr = false;
   for (let p = 1; p <= doc.numPages; p++) {
     const page = await doc.getPage(p);
@@ -151,13 +199,18 @@ async function ouvrir(fichiers) {
     attente(`Lecture de « ${f.name} » (${i + 1}/${fichiers.length})…\nUn PDF scanné peut prendre quelques secondes.`);
     try {
       const { lignes, ocr } = await lirePdf(f);
-      etat.chants.push({ nom: f.name.replace(/\.pdf$/i, ""), lignes, ocr, texte: M.structurer(lignes, +$("par-diapo").value || 2, memoire()) });
-      $("choix").add(new Option(f.name.replace(/\.pdf$/i, "")));
+      ajouterChant(f.name.replace(/\.pdf$/i, ""), lignes, M.structurer(lignes, +$("par-diapo").value || 2, memoire()), ocr);
     } catch (e) { erreurs.push(`${f.name} : ${e.message}`); }
   }
   attente(null);
-  if (etat.chants.length) { $("choix").selectedIndex = etat.chants.length - 1; changerChant(); }
   if (erreurs.length) info("Illisible : " + erreurs.join(" ; "), true);
+}
+
+function ajouterChant(nom, lignes, texte, ocr = false) {
+  etat.chants.push({ nom, lignes, ocr, texte });
+  $("choix").add(new Option(nom));
+  $("choix").selectedIndex = etat.chants.length - 1;
+  changerChant();
 }
 
 function changerChant() {
@@ -171,13 +224,13 @@ function changerChant() {
 }
 
 function redecouper() {
-  for (const c of etat.chants) c.texte = M.structurer(c.lignes, +$("par-diapo").value || 2, memoire());
+  for (const c of etat.chants) if (c.lignes) c.texte = M.structurer(c.lignes, +$("par-diapo").value || 2, memoire());
   if (etat.courant >= 0) $("editeur").value = etat.chants[etat.courant].texte;
   apercu();
 }
 
-// ---------- modèle ProPresenter (gardé dans ce navigateur) ----------
-const b64 = (s) => btoa(s), deB64 = (s) => atob(s);
+// ---------- modèle ProPresenter (gardé dans ce navigateur, par utilisateur) ----------
+const deB64 = (s) => atob(s);
 function afficherModele() {
   $("etat-modele").textContent = etat.modeles.length ? `Modèle prêt (${etat.modeles.length} fichier${etat.modeles.length > 1 ? "s" : ""})` : "Aucun modèle : choisissez un de vos chants .probundle";
 }
@@ -190,10 +243,10 @@ async function choisirModeles(fichiers) {
     } catch (e) { info(`${f.name} : ${e.message}`, true); }
   }
   if (!pros.some(M.estModele)) return info("Aucun de ces fichiers ne peut servir de modèle (il faut un chant ProPresenter avec du texte).", true);
-  etat.modeles = pros.map(b64);
-  localStorage.setItem("modeles", JSON.stringify(etat.modeles));
+  etat.modeles = pros.map((p) => btoa(p));
+  ecrire("modeles", etat.modeles);
   afficherModele();
-  info("Modèle enregistré dans ce navigateur : vos chants auront la même mise en forme.");
+  info("Modèle enregistré : vos chants auront la même mise en forme.");
 }
 
 function fabriquer(texte, titre) {
@@ -201,7 +254,7 @@ function fabriquer(texte, titre) {
   if (!modele) throw new Error("Choisissez d'abord votre modèle ProPresenter (bouton en haut à droite) : un de vos chants .probundle.");
   const sections = M.diaposFinales(texte, mesure, { majuscules: $("maj").checked }).map(([e, d]) => [e || "Verse 1", d]);
   const blob = M.ecrireBundle(titre, M.creerPro(modele, titre, sections, M.couleursGroupes(pros)));
-  localStorage.setItem("ia_memoire", JSON.stringify(M.apprendre(memoire(), M.lireStructure(texte).map(([e, d]) => [e, d.join("\n")]))));
+  ecrire("ia_memoire", M.apprendre(memoire(), M.lireStructure(texte).map(([e, d]) => [e, d.join("\n")])));
   return blob;
 }
 
@@ -212,14 +265,21 @@ function telecharger(blob, nom) {
   setTimeout(() => URL.revokeObjectURL(a.href), 4000);
 }
 
+function noter(source, cree, conversion) {
+  const b = lire("biblio", []);
+  b.unshift({ date: new Date().toLocaleString("fr-FR"), source, cree, conversion });
+  ecrire("biblio", b.slice(0, 500));
+}
+
 function exporter() {
   const c = etat.chants[etat.courant], texte = $("editeur").value;
   if (!texte.trim()) return info("Rien à exporter : ouvrez d'abord un PDF.", true);
-  if (c && M.mots(texte).join(" ") !== M.mots(c.lignes.join("\n")).join(" ")
+  if (c?.lignes && M.mots(texte).join(" ") !== M.mots(c.lignes.join("\n")).join(" ")
       && !confirm("Le texte ne contient plus exactement les mêmes mots que le PDF (corrections, ajouts ou suppressions). Exporter quand même ?")) return;
   try {
     const titre = c ? c.nom : "Chant";
     telecharger(fabriquer(texte, titre), `${titre}.probundle`);
+    noter(titre, `${titre}.probundle`, "chant → ProPresenter");
     info(`« ${titre}.probundle » téléchargé. Double-cliquez dessus sur le Mac : ProPresenter l'importe.`);
   } catch (e) { info(e.message, true); }
 }
@@ -229,18 +289,88 @@ async function exporterTous() {
   apercu();
   let faits = 0; const erreurs = [];
   for (const c of etat.chants) {
-    try { telecharger(fabriquer(c.texte, c.nom), `${c.nom}.probundle`); faits++; await new Promise((r) => setTimeout(r, 400)); }
+    try { telecharger(fabriquer(c.texte, c.nom), `${c.nom}.probundle`); noter(c.nom, `${c.nom}.probundle`, "chant → ProPresenter"); faits++; await new Promise((r) => setTimeout(r, 400)); }
     catch (e) { erreurs.push(`${c.nom} : ${e.message}`); }
   }
   info(`${faits} chant(s) téléchargé(s).` + (erreurs.length ? " Échecs : " + erreurs.join(" ; ") : ""), !!erreurs.length);
 }
 
+// ---------- Convertir ----------
+const conv = { fichier: null, info: null, texte: "" };
+const echapper = (s) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+async function choisirConversion(f) {
+  if (!f) return;
+  conv.fichier = f; conv.info = null; conv.texte = "";
+  $("conv-nom").textContent = f.name;
+  attente(`Analyse de « ${f.name} »…`);
+  try {
+    if (/\.pptx$/i.test(f.name)) {
+      const r = await M.lirePptx(new Uint8Array(await f.arrayBuffer()));
+      conv.info = r.info; conv.texte = r.texte;
+    } else {
+      const doc = await ouvrirPdf(f);
+      const pages = [];
+      for (let p = 1; p <= doc.numPages; p++) pages.push((await lignesPage(await doc.getPage(p))).filter(Boolean).join("\n"));
+      conv.info = { diapos: doc.numPages, pdf: true };
+      conv.texte = pages.map((t, i) => t && `[Diapo ${i + 1}]\n${t}`).filter(Boolean).join("\n\n") + "\n";
+    }
+    const i = conv.info, lignes = [`<strong>${i.diapos}</strong> ${i.pdf ? "page(s)" : "diapo(s)"}${i.format ? " · " + i.format : ""}`];
+    if (!i.pdf) lignes.push(`${i.images} image(s) · ${i.videos} vidéo(s) · ${i.animations} diapo(s) animée(s) · ${i.transitions} transition(s)`);
+    const avert = M.risques(i, "texte");
+    $("conv-analyse").innerHTML = lignes.join("<br>") + (avert.length ? "<ul>" + avert.map((a) => `<li>${echapper(a)}</li>`).join("") + "</ul>" : "");
+    $("conv-analyse").hidden = false; $("conv-cibles").hidden = false;
+    $("conv-cibles").querySelector('[data-cible="images"]').hidden = !i.pdf;
+    info(i.pdf ? "PDF : chaque page peut devenir une image pour ProPresenter, ou son texte être repris."
+      : "PowerPoint : le texte peut être repris (les images d'un .pptx demandent l'appli Windows).", false, "conv-info");
+  } catch (e) { info(`${f.name} : ${e.message}`, true, "conv-info"); }
+  attente(null);
+}
+
+async function convertir(cible) {
+  const f = conv.fichier, base = f.name.replace(/\.[^.]+$/, "");
+  if (cible !== "chants" && !confirm(["Avant de convertir :", ...M.risques(conv.info, cible)].join("\n• ") + "\n\nContinuer ?")) return;
+  try {
+    if (cible === "images") {
+      const doc = await ouvrirPdf(f), fichiers = [];
+      for (let p = 1; p <= doc.numPages; p++) {
+        attente(`Image ${p}/${doc.numPages}…`);
+        const page = await doc.getPage(p), vue = page.getViewport({ scale: 1920 / page.getViewport({ scale: 1 }).width }), c = document.createElement("canvas");
+        c.width = Math.round(vue.width); c.height = Math.round(vue.height);
+        await page.render({ canvasContext: c.getContext("2d"), viewport: vue }).promise;
+        const png = await new Promise((r) => c.toBlob(r, "image/png"));
+        fichiers.push([`${base}/${base} ${String(p).padStart(3, "0")}.png`, new Uint8Array(await png.arrayBuffer())]);
+      }
+      telecharger(M.ecrireZip(fichiers), `${base} (images).zip`);
+      noter(f.name, `${base} (images).zip`, "→ ProPresenter (images)");
+      info("Images téléchargées (zip). Dans ProPresenter : décompressez, puis glissez le dossier d'images dans une présentation.", false, "conv-info");
+    } else if (cible === "texte") {
+      telecharger(new Blob([M.texteProPresenter(conv.texte)], { type: "text/plain;charset=utf-8" }), `${base}.txt`);
+      noter(f.name, `${base}.txt`, "→ ProPresenter (texte)");
+      info("Texte téléchargé. Dans ProPresenter : Fichier › Importer › Fichier.", false, "conv-info");
+    } else {
+      ajouterChant(base, null, conv.texte);
+      allerA("chants");
+    }
+  } catch (e) { info(e.message, true, "conv-info"); }
+  attente(null);
+}
+
+// ---------- Bibliothèque ----------
+function afficherBiblio() {
+  if (!moi) return;
+  const q = $("biblio-recherche").value.toLowerCase();
+  const lignes = lire("biblio", []).filter((b) => !q || Object.values(b).join(" ").toLowerCase().includes(q));
+  $("biblio-liste").innerHTML = lignes.length ? lignes.map((b) => `<tr><td>${echapper(b.date)}</td><td>${echapper(b.source)}</td><td>${echapper(b.cree)}</td><td>${echapper(b.conversion)}</td></tr>`).join("")
+    : `<tr><td colspan="4" class="doux">Rien pour l'instant.</td></tr>`;
+}
+
 // ---------- démarrage ----------
 await verifierCredits();
-for (const [id, cle] of [["par-diapo", "parDiapo"], ["taille", "taille"]]) if (reglages[cle]) $(id).value = reglages[cle];
-$("maj").checked = !!reglages.maj;
-const garder = () => localStorage.setItem("reglages", JSON.stringify({ parDiapo: $("par-diapo").value, taille: $("taille").value, maj: $("maj").checked }));
-afficherModele();
+montrerQui();
+$("profil").addEventListener("click", montrerQui);
+document.querySelectorAll(".onglet").forEach((b) => b.addEventListener("click", () => allerA(b.dataset.page)));
+const garder = () => ecrire("reglages", { parDiapo: $("par-diapo").value, taille: $("taille").value, maj: $("maj").checked });
 $("ouvrir").addEventListener("change", (e) => { ouvrir(e.target.files); e.target.value = ""; });
 $("choisir-modele").addEventListener("change", (e) => { choisirModeles(e.target.files); e.target.value = ""; });
 $("choix").addEventListener("change", changerChant);
@@ -250,11 +380,17 @@ $("taille").addEventListener("change", () => { garder(); apercu(); });
 $("maj").addEventListener("change", () => { garder(); apercu(); });
 $("exporter").addEventListener("click", exporter);
 $("exporter-tous").addEventListener("click", exporterTous);
+$("conv-fichier").addEventListener("change", (e) => { choisirConversion(e.target.files[0]); e.target.value = ""; });
+$("conv-cibles").querySelectorAll("button").forEach((b) => b.addEventListener("click", () => convertir(b.dataset.cible)));
+$("biblio-recherche").addEventListener("input", afficherBiblio);
+$("biblio-vider").addEventListener("click", () => { if (confirm("Effacer l'historique de " + moi.nom + " ?")) { ecrire("biblio", []); afficherBiblio(); } });
 addEventListener("dragover", (e) => { e.preventDefault(); document.body.classList.add("depot"); });
 addEventListener("dragleave", (e) => { if (!e.relatedTarget) document.body.classList.remove("depot"); });
 addEventListener("drop", (e) => {
   e.preventDefault(); document.body.classList.remove("depot");
+  if (!moi) return;
   const f = [...e.dataTransfer.files];
   if (f.some((x) => /\.probundle$/i.test(x.name))) choisirModeles(f.filter((x) => /\.probundle$/i.test(x.name)));
+  if (!$("page-convertir").hidden && f[0]) return choisirConversion(f[0]);
   ouvrir(f);
 });

@@ -3,41 +3,71 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Présentations — chants vers ProPresenter</title>
+<title>Présentations — atelier de préparation</title>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='22' fill='%230a84ff'/><text x='50' y='68' font-size='56' text-anchor='middle' fill='white'>♪</text></svg>">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <div id="appli">
-  <header>
-    <div class="logo"><span class="pastille">♪</span><div><strong>Présentations</strong><small>PDF de chants → ProPresenter</small></div></div>
-    <div class="modele"><span id="etat-modele">Aucun modèle</span>
-      <label class="bouton">Mon modèle ProPresenter…<input id="choisir-modele" type="file" accept=".probundle" multiple hidden></label></div>
-  </header>
-
-  <section class="barre">
-    <label class="bouton primaire">① Ouvrir des PDF…<input id="ouvrir" type="file" accept="application/pdf" multiple hidden></label>
-    <label>Chant <select id="choix"></select></label>
+  <nav>
+    <div class="logo"><span class="pastille">♪</span><div><strong>Présentations</strong><small>Atelier de préparation</small></div></div>
+    <button id="profil" class="profil" title="Changer d'utilisateur"></button>
+    <button class="onglet actif" data-page="chants">♫ Chants</button>
+    <button class="onglet" data-page="convertir">⇄ Convertir</button>
+    <button class="onglet" data-page="biblio">▤ Bibliothèque</button>
     <span class="espace"></span>
-    <button id="exporter" class="primaire">② Créer le fichier ProPresenter</button>
-    <button id="exporter-tous" class="primaire">Exporter tous les chants</button>
-  </section>
-  <section class="barre options">
-    <label>Lignes par diapo <input id="par-diapo" type="number" min="1" max="3" value="2"></label>
-    <label>Taille <input id="taille" type="number" min="20" max="300" value="140"> pt</label>
-    <label><input id="maj" type="checkbox"> Majuscule en début de ligne</label>
-  </section>
-  <p id="info">① Glissez ici un ou plusieurs PDF de chants (ou « Ouvrir des PDF… »). Corrigez le texte à gauche :
-    [Étiquette] = groupe, ligne vide = nouvelle diapo. ② « Créer le fichier ProPresenter » télécharge le .probundle.
-    Tout reste sur cet appareil : rien n'est envoyé sur internet.</p>
+    <footer><span id="version"></span><br><span id="credits"></span></footer>
+  </nav>
 
-  <main>
-    <textarea id="editeur" spellcheck="false" placeholder="Le texte du chant apparaîtra ici."></textarea>
-    <div id="apercu"></div>
-  </main>
+  <section class="page" id="page-chants">
+    <header><h1>Chants</h1>
+      <div class="modele"><span id="etat-modele">Aucun modèle</span>
+        <label class="bouton">Mon modèle ProPresenter…<input id="choisir-modele" type="file" accept=".probundle" multiple hidden></label></div>
+    </header>
+    <div class="barre">
+      <label class="bouton primaire">① Ouvrir des PDF…<input id="ouvrir" type="file" accept="application/pdf" multiple hidden></label>
+      <label>Chant <select id="choix"></select></label>
+      <span class="espace"></span>
+      <button id="exporter" class="primaire">② Créer le fichier ProPresenter</button>
+      <button id="exporter-tous" class="primaire">Exporter tous les chants</button>
+    </div>
+    <div class="barre">
+      <label>Lignes par diapo <input id="par-diapo" type="number" min="1" max="3" value="2"></label>
+      <label>Taille <input id="taille" type="number" min="20" max="300" value="140"> pt</label>
+      <label><input id="maj" type="checkbox"> Majuscule en début de ligne</label>
+    </div>
+    <p id="info" class="info">① Glissez ici un ou plusieurs PDF de chants (ou « Ouvrir des PDF… »). Corrigez le texte à gauche :
+      [Étiquette] = groupe, ligne vide = nouvelle diapo. ② « Créer le fichier ProPresenter » télécharge le .probundle.
+      Tout reste sur cet appareil : rien n'est envoyé sur internet.</p>
+    <main>
+      <textarea id="editeur" spellcheck="false" placeholder="Le texte du chant apparaîtra ici."></textarea>
+      <div id="apercu"></div>
+    </main>
+  </section>
 
-  <footer><span id="credits"></span> · <span id="version"></span></footer>
+  <section class="page" id="page-convertir" hidden>
+    <header><h1>Convertir</h1></header>
+    <p class="info">Choisissez une présentation : on vous dit ce qui sera perdu avant de convertir.</p>
+    <div class="barre"><label class="bouton primaire">Choisir un fichier (PowerPoint .pptx ou PDF)…<input id="conv-fichier" type="file" accept=".pptx,.pdf" hidden></label>
+      <span id="conv-nom" class="doux"></span></div>
+    <div id="conv-analyse" class="carte" hidden></div>
+    <div class="barre" id="conv-cibles" hidden>
+      <button data-cible="images" class="primaire">→ ProPresenter (images)</button>
+      <button data-cible="texte" class="primaire">→ ProPresenter (texte modifiable)</button>
+      <button data-cible="chants">→ Ouvrir dans Chants</button>
+    </div>
+    <p id="conv-info" class="info"></p>
+    <p class="doux petit">.ppt, .odp et PowerPoint → PDF/images demandent LibreOffice : ils restent dans l'appli Windows.</p>
+  </section>
+
+  <section class="page" id="page-biblio" hidden>
+    <header><h1>Bibliothèque</h1><button id="biblio-vider">Vider l'historique</button></header>
+    <p class="info">Tout ce que vous avez créé dans ce navigateur.</p>
+    <input id="biblio-recherche" type="search" placeholder="Rechercher…">
+    <table><thead><tr><th>Date</th><th>Fichier d'origine</th><th>Créé</th><th>Conversion</th></tr></thead><tbody id="biblio-liste"></tbody></table>
+  </section>
 </div>
+<div id="qui" hidden><div><h2>Vous êtes qui ?</h2><div class="profils" id="profils"></div></div></div>
 <div id="attente" hidden><div><div class="roue"></div><p id="attente-texte">Lecture…</p></div></div>
 <script type="module" src="app.js"></script>
 </body>

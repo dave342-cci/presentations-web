@@ -55,6 +55,85 @@ export function ecrireBundle(titre, pro) { // ZIP « stocké » (sans compressio
   return new Blob([tete, nom, data, cen, nom, fin], { type: "application/octet-stream" });
 }
 
+export async function lireZip(u8) { // ZIP ordinaire (.pptx…) : par le répertoire central
+  const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
+  let fin = u8.length - 22;
+  while (fin >= 0 && dv.getUint32(fin, true) !== 0x06054b50) fin--;
+  if (fin < 0) throw new Error("Fichier illisible (pas un ZIP).");
+  const n = dv.getUint16(fin + 10, true), fichiers = {};
+  let p = dv.getUint32(fin + 16, true);
+  for (let k = 0; k < n; k++) {
+    const methode = dv.getUint16(p + 10, true), tailleC = dv.getUint32(p + 20, true);
+    const ln = dv.getUint16(p + 28, true), le = dv.getUint16(p + 30, true), lc = dv.getUint16(p + 32, true), loc = dv.getUint32(p + 42, true);
+    const nom = new TextDecoder().decode(u8.subarray(p + 46, p + 46 + ln));
+    const debut = loc + 30 + dv.getUint16(loc + 26, true) + dv.getUint16(loc + 28, true);
+    const brut = u8.subarray(debut, debut + tailleC);
+    fichiers[nom] = methode === 8 ? await inflerBrut(brut) : brut.slice();
+    p += 46 + ln + le + lc;
+  }
+  return fichiers;
+}
+
+export function ecrireZip(fichiers) { // [[nom, Uint8Array]] -> ZIP « stocké »
+  const parts = [], central = []; let pos = 0;
+  for (const [n, data] of fichiers) {
+    const nom = new TextEncoder().encode(n), crc = crc32(data), t = new DataView(new ArrayBuffer(30)), c = new DataView(new ArrayBuffer(46));
+    t.setUint32(0, 0x04034b50, true); t.setUint16(4, 20, true); t.setUint16(6, 0x800, true); t.setUint32(14, crc, true);
+    t.setUint32(18, data.length, true); t.setUint32(22, data.length, true); t.setUint16(26, nom.length, true);
+    c.setUint32(0, 0x02014b50, true); c.setUint16(4, 20, true); c.setUint16(6, 20, true); c.setUint16(8, 0x800, true);
+    c.setUint32(16, crc, true); c.setUint32(20, data.length, true); c.setUint32(24, data.length, true);
+    c.setUint16(28, nom.length, true); c.setUint32(42, pos, true);
+    parts.push(t, nom, data); central.push(c, nom);
+    pos += 30 + nom.length + data.length;
+  }
+  const taille = central.reduce((s, x) => s + (x.byteLength ?? x.length), 0), f = new DataView(new ArrayBuffer(22));
+  f.setUint32(0, 0x06054b50, true); f.setUint16(8, fichiers.length, true); f.setUint16(10, fichiers.length, true);
+  f.setUint32(12, taille, true); f.setUint32(16, pos, true);
+  return new Blob([...parts, ...central, f], { type: "application/zip" });
+}
+
+// ---------- PowerPoint (.pptx) : texte et inventaire de ce qui serait perdu ----------
+export async function lirePptx(u8) {
+  const z = await lireZip(u8), xml = (n) => new DOMParser().parseFromString(new TextDecoder().decode(z[n]), "application/xml");
+  // shortcut: ordre des diapos = numéro du fichier slideN.xml (vrai dans presque tous les fichiers), lire presentation.xml.rels si un ordre faux est signalé
+  const noms = Object.keys(z).filter((n) => /^ppt\/slides\/slide\d+\.xml$/.test(n)).sort((a, b) => +a.match(/\d+/)[0] - +b.match(/\d+/)[0]);
+  const info = { diapos: noms.length, polices: new Set(), images: 0, videos: 0, animations: 0, transitions: 0, fonds: 0, format: "" };
+  const sz = z["ppt/presentation.xml"] && xml("ppt/presentation.xml").getElementsByTagName("p:sldSz")[0];
+  if (sz) {
+    const l = +sz.getAttribute("cx") / 360000, h = +sz.getAttribute("cy") / 360000, r = l / h;
+    info.format = `${l.toFixed(1)} × ${h.toFixed(1)} cm (${Math.abs(r - 16 / 9) < .02 ? "16:9" : Math.abs(r - 4 / 3) < .02 ? "4:3" : "autre"})`;
+  }
+  const diapos = [];
+  noms.forEach((n, i) => {
+    const brut = new TextDecoder().decode(z[n]), doc = xml(n);
+    info.animations += brut.includes("<p:timing"); info.transitions += brut.includes("<p:transition");
+    info.videos += (brut.match(/<a:videoFile|<p14:media/g) || []).length; info.fonds += brut.includes("<p:bg>");
+    info.images += doc.getElementsByTagName("p:pic").length;
+    for (const f of doc.getElementsByTagName("a:latin")) { const t = f.getAttribute("typeface"); if (t && !t.startsWith("+")) info.polices.add(t); }
+    const blocs = [...doc.getElementsByTagName("p:txBody")].map((tb) => [...tb.getElementsByTagName("a:p")].map((p) =>
+      [...p.childNodes].map((c) => c.nodeName === "a:br" ? "\n" : c.nodeName === "a:r" || c.nodeName === "a:fld" ? (c.getElementsByTagName("a:t")[0]?.textContent || "") : "").join("")).join("\n").trim()).filter(Boolean);
+    const texte = blocs.join("\n").replace(/\n\s*\n/g, "\n"); // une ligne vide ferait une nouvelle diapo
+    if (texte) diapos.push(`[Diapo ${i + 1}]\n${texte}`);
+  });
+  info.polices = [...info.polices].sort();
+  return { info, texte: diapos.join("\n\n") + "\n" };
+}
+
+export function risques(info, cible) {
+  const r = [];
+  if (info.polices?.length) r.push("Polices utilisées (installez-les sur le Mac si besoin) : " + info.polices.join(", "));
+  if (info.animations) r.push(`${info.animations} diapo(s) avec animations : perdues.`);
+  if (info.transitions) r.push(`${info.transitions} diapo(s) avec transitions : perdues.`);
+  if (info.videos) r.push(`${info.videos} vidéo(s) : perdue(s).`);
+  if (cible === "images") r.push("Le texte devient une image : il ne sera plus modifiable dans ProPresenter.");
+  if (cible === "texte") r.push("Seul le texte est gardé : fonds, images, couleurs et positions sont perdus (à remplacer par un thème ProPresenter).");
+  return r;
+}
+
+export function texteProPresenter(texte) { // fichier .txt : Fichier › Importer › Fichier dans ProPresenter
+  return lireStructure(texte).map(([e, d]) => (e ? [e, ...d] : d).join("\n\n")).join("\n\n") + "\n";
+}
+
 // ---------- Protocol Buffers sans schéma ----------
 function varint(b, i) {
   let n = 0, mul = 1;
