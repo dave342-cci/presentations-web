@@ -1,6 +1,8 @@
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 :root { color-scheme: dark; --fond: #1c1c1e; --menu: #252528; --carte: #2c2c2e; --bord: #3a3a3c; --texte: #e5e5ea; --doux: #8e8e93; --bleu: #0a84ff; }
+body.rose { --fond: #2a1820; --menu: #3a1f2c; --carte: #42243a; --bord: #6b3552; --texte: #ffe4ef; --doux: #e7a3c0; }
+body.rose .onglet:hover { background: #55283f; }
 body { margin: 0; background: var(--fond); color: var(--texte);
   font: 14px/1.4 -apple-system, "SF Pro Text", "Segoe UI", "Helvetica Neue", Arial, sans-serif; }
 #appli { display: grid; grid-template-columns: 220px 1fr; height: 100vh; }
@@ -25,7 +27,7 @@ button, .bouton { background: #3a3a3c; border: 1px solid #48484a; border-radius:
 button:hover, .bouton:hover { background: #48484a; }
 button:active, .bouton:active { transform: scale(.97); }
 .primaire { background: var(--bleu); border-color: var(--bleu); font-weight: 600; }
-.primaire:hover { background: #409cff; }
+.primaire:hover { background: var(--bleu); filter: brightness(1.15); }
 button:focus-visible, .bouton:focus-within, select:focus, input:focus, textarea:focus { outline: 2px solid var(--bleu); outline-offset: 1px; }
 select, input[type=number], input[type=search] { background: var(--carte); color: var(--texte); border: 1px solid var(--bord); border-radius: 7px; padding: 6px 8px; font: inherit; }
 select { min-width: 240px; max-width: 40vw; }
@@ -67,6 +69,6 @@ body.depot main { outline: 2px dashed var(--bleu); outline-offset: 4px; border-r
 .profils button:hover .avatar { transform: scale(1.07); box-shadow: 0 0 0 3px #fff; }
 .avatar { width: 120px; height: 120px; border-radius: 26px; display: grid; place-items: center; transition: transform .15s, box-shadow .15s; }
 .avatar svg { width: 64%; height: 64%; }
-.mini { width: 30px; height: 30px; border-radius: 8px; flex: none; }
-@media (max-width: 760px) { #appli { grid-template-columns: 1fr; height: auto; } nav { flex-direction: row; flex-wrap: wrap; align-items: center; } .logo { margin: 0; } main { grid-template-columns: 1fr; grid-template-rows: 40vh auto; } .avatar { width: 90px; height: 90px; } }
+.avatar.mini { width: 30px; height: 30px; border-radius: 8px; flex: none; }
+@media (max-width: 760px) { #appli { grid-template-columns: 1fr; height: auto; } nav { flex-direction: row; flex-wrap: wrap; align-items: center; } .logo { margin: 0; } main { grid-template-columns: 1fr; grid-template-rows: 40vh auto; } .avatar:not(.mini) { width: 90px; height: 90px; } }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }

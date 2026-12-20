@@ -15,6 +15,7 @@
     <button class="onglet actif" data-page="chants">♫ Chants</button>
     <button class="onglet" data-page="convertir">⇄ Convertir</button>
     <button class="onglet" data-page="biblio">▤ Bibliothèque</button>
+    <button class="onglet" data-page="probleme">⚠ Signaler un problème</button>
     <span class="espace"></span>
     <footer><span id="version"></span><br><span id="credits"></span></footer>
   </nav>
@@ -65,6 +66,15 @@
     <p class="info">Tout ce que vous avez créé dans ce navigateur.</p>
     <input id="biblio-recherche" type="search" placeholder="Rechercher…">
     <table><thead><tr><th>Date</th><th>Fichier d'origine</th><th>Créé</th><th>Conversion</th></tr></thead><tbody id="biblio-liste"></tbody></table>
+  </section>
+  <section class="page" id="page-probleme" hidden>
+    <header><h1>Signaler un problème</h1></header>
+    <p class="info">Décrivez ce qui ne va pas : ce que vous faisiez, ce qui s'est passé, le nom du chant ou du fichier.</p>
+    <textarea id="pb-texte" rows="8" style="height:auto" placeholder="Ex. : en ouvrant « Mon chant.pdf », le refrain est coupé en deux…"></textarea>
+    <div class="barre"><button id="pb-envoyer" class="primaire">Envoyer à David</button><button id="pb-garder">Seulement noter ici</button></div>
+    <p id="pb-info" class="info"></p>
+    <h2 style="margin:10px 0 0;font-size:16px">Problèmes notés sur cet appareil</h2>
+    <table><thead><tr><th>Date</th><th>Par</th><th>Problème</th></tr></thead><tbody id="pb-liste"></tbody></table>
   </section>
 </div>
 <div id="qui" hidden><div><h2>Vous êtes qui ?</h2><div class="profils" id="profils"></div></div></div>

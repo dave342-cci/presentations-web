@@ -1,7 +1,7 @@
-// Interface de « Présentations » (web). Le travail se fait dans ce navigateur : aucun envoi.
+﻿// Interface de « Présentations » (web). Le travail se fait dans ce navigateur : aucun envoi.
 import * as M from "./moteur.js";
 
-const VERSION = "Version web 1.1";
+const VERSION = "Version web 1.2";
 const CREDITS = "© 2026 David Akpan · Tous droits réservés";
 const EMPREINTE_CREDITS = "f9916e8047e13f54f09c2c792f1b73393b6ae708cb8035b679de0d9ae00b5f80";
 const PDFJS = "https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/";
@@ -19,6 +19,7 @@ const UTILISATEURS = [
   { nom: "Céline", couleur: "#ff375f", logo: "etoile" },
   { nom: "Thomas", couleur: "#30d158", logo: "micro" },
   { nom: "Zack", couleur: "#ff9f0a", logo: "couronne" },
+  ...JSON.parse(localStorage.getItem("utilisateurs") || "[]"), // créés sur cet appareil
 ];
 let moi = null;
 const cle = (k) => `${moi.nom}:${k}`;
@@ -38,12 +39,30 @@ function montrerQui() {
     b.addEventListener("click", () => choisirUtilisateur(u));
     $("profils").append(b);
   }
+  const plus = document.createElement("button");
+  plus.innerHTML = `<span class="avatar" style="background:#3a3a3c;font-size:56px;color:#fff">+</span><span>Nouvel utilisateur</span>`;
+  plus.addEventListener("click", creerUtilisateur);
+  $("profils").append(plus);
   $("qui").hidden = false;
+}
+
+const AUTRES_COULEURS = ["#bf5af2", "#64d2ff", "#ffd60a", "#ac8e68", "#5e5ce6", "#ff453a"];
+function creerUtilisateur() {
+  const nom = (prompt("Prénom du nouvel utilisateur :") || "").trim().slice(0, 24);
+  if (!nom) return;
+  if (UTILISATEURS.some((u) => u.nom.toLowerCase() === nom.toLowerCase())) return alert(`« ${nom} » existe déjà.`);
+  const ajoutes = JSON.parse(localStorage.getItem("utilisateurs") || "[]"), n = ajoutes.length;
+  const u = { nom, couleur: AUTRES_COULEURS[n % AUTRES_COULEURS.length], logo: Object.keys(LOGOS)[n % 4] };
+  localStorage.setItem("utilisateurs", JSON.stringify([...ajoutes, u]));
+  UTILISATEURS.push(u);
+  montrerQui();
 }
 
 function choisirUtilisateur(u) {
   moi = u;
   $("qui").hidden = true;
+  document.body.style.setProperty("--bleu", u.couleur); // couleur de l'utilisateur partout
+  document.body.classList.toggle("rose", u.nom === "Céline");
   $("profil").innerHTML = avatar(u, "avatar mini") + `<span>${u.nom}<br><small class="doux">Changer</small></span>`;
   const r = lire("reglages", {});
   $("par-diapo").value = r.parDiapo || 2; $("taille").value = r.taille || 140; $("maj").checked = !!r.maj;
@@ -70,6 +89,7 @@ function allerA(page) {
   document.querySelectorAll(".onglet").forEach((b) => b.classList.toggle("actif", b.dataset.page === page));
   document.querySelectorAll(".page").forEach((s) => (s.hidden = s.id !== `page-${page}`));
   if (page === "biblio") afficherBiblio();
+  if (page === "probleme") afficherProblemes();
 }
 
 // ---------- mesure et rendu, comme le modèle ProPresenter ----------
@@ -365,6 +385,25 @@ function afficherBiblio() {
     : `<tr><td colspan="4" class="doux">Rien pour l'instant.</td></tr>`;
 }
 
+// ---------- Signaler un problème (liste commune à tous les profils de cet appareil) ----------
+const problemes = () => JSON.parse(localStorage.getItem("problemes") || "[]");
+function afficherProblemes() {
+  const l = problemes();
+  $("pb-liste").innerHTML = l.length ? l.map((p) => `<tr><td>${echapper(p.date)}</td><td>${echapper(p.par)}</td><td style="white-space:pre-wrap">${echapper(p.texte)}</td></tr>`).join("")
+    : `<tr><td colspan="3" class="doux">Aucun problème noté.</td></tr>`;
+}
+function noterProbleme(envoyer) {
+  const texte = $("pb-texte").value.trim();
+  if (!texte) return info("Écrivez d'abord le problème.", true, "pb-info");
+  localStorage.setItem("problemes", JSON.stringify([{ date: new Date().toLocaleString("fr-FR"), par: moi.nom, texte }, ...problemes()].slice(0, 200)));
+  $("pb-texte").value = ""; afficherProblemes();
+  if (envoyer) { // ticket GitHub pré-rempli sur le dépôt de l'appli (compte GitHub demandé)
+    const corps = `${texte}\n\n— ${moi.nom} · ${VERSION} · ${navigator.userAgent}`;
+    open(`https://github.com/dave342-cci/presentations-web/issues/new?title=${encodeURIComponent("Problème : " + texte.slice(0, 60))}&body=${encodeURIComponent(corps)}`, "_blank");
+    info("Une page GitHub s'est ouverte : cliquez sur « Submit new issue » pour l'envoyer à David. Le problème est aussi noté ci-dessous.", false, "pb-info");
+  } else info("Problème noté sur cet appareil.", false, "pb-info");
+}
+
 // ---------- démarrage ----------
 await verifierCredits();
 montrerQui();
@@ -382,6 +421,8 @@ $("exporter").addEventListener("click", exporter);
 $("exporter-tous").addEventListener("click", exporterTous);
 $("conv-fichier").addEventListener("change", (e) => { choisirConversion(e.target.files[0]); e.target.value = ""; });
 $("conv-cibles").querySelectorAll("button").forEach((b) => b.addEventListener("click", () => convertir(b.dataset.cible)));
+$("pb-envoyer").addEventListener("click", () => noterProbleme(true));
+$("pb-garder").addEventListener("click", () => noterProbleme(false));
 $("biblio-recherche").addEventListener("input", afficherBiblio);
 $("biblio-vider").addEventListener("click", () => { if (confirm("Effacer l'historique de " + moi.nom + " ?")) { ecrire("biblio", []); afficherBiblio(); } });
 addEventListener("dragover", (e) => { e.preventDefault(); document.body.classList.add("depot"); });
