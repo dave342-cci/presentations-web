@@ -1,8 +1,15 @@
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 :root { color-scheme: dark; --fond: #1c1c1e; --menu: #252528; --carte: #2c2c2e; --bord: #3a3a3c; --texte: #e5e5ea; --doux: #8e8e93; --bleu: #0a84ff; }
-body.rose { --fond: #2a1820; --menu: #3a1f2c; --carte: #42243a; --bord: #6b3552; --texte: #ffe4ef; --doux: #e7a3c0; }
-body.rose .onglet:hover { background: #55283f; }
+body.rose { --fond: #ffd6e7; --menu: #ff9ec7; --carte: #ffe8f1; --bord: #f27aae; --texte: #5a0a30; --doux: #a3366a; }
+body.rose h1, body.rose .logo strong, body.rose #qui h2 { color: #8a0f4c; }
+body.rose button:not(.primaire):not(.onglet):not(.profil), body.rose .bouton:not(.primaire) { background: #ffb3d1; border-color: #f27aae; color: #5a0a30; }
+body.rose .onglet { color: #5a0a30; }
+body.rose .onglet.actif { color: #fff; }
+body.rose select, body.rose input, body.rose textarea { color: #5a0a30; }
+body.rose nav footer { color: #8a2a5a; }
+body.rose #apercu { background: #ffc2dc; }
+body.rose .onglet:hover { background: #ffc2dc; }
 body { margin: 0; background: var(--fond); color: var(--texte);
   font: 14px/1.4 -apple-system, "SF Pro Text", "Segoe UI", "Helvetica Neue", Arial, sans-serif; }
 #appli { display: grid; grid-template-columns: 220px 1fr; height: 100vh; }
