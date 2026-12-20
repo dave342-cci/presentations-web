@@ -1,7 +1,7 @@
 ﻿// Interface de « Présentations » (web). Le travail se fait dans ce navigateur : aucun envoi.
-import * as M from "./moteur.js?v=1.3";
+import * as M from "./moteur.js?v=1.4";
 
-const VERSION = "Version web 1.3";
+const VERSION = "Version web 1.4";
 const CREDITS = "© 2026 David Akpan · Tous droits réservés";
 const EMPREINTE_CREDITS = "f9916e8047e13f54f09c2c792f1b73393b6ae708cb8035b679de0d9ae00b5f80";
 const PDFJS = "https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/";
@@ -35,7 +35,7 @@ function montrerQui() {
   $("profils").innerHTML = "";
   for (const u of UTILISATEURS) {
     const b = document.createElement("button");
-    b.innerHTML = avatar(u) + `<span>${u.nom}</span>`;
+    b.innerHTML = avatar(u) + `<span>${echapper(u.nom)}</span>`;
     b.addEventListener("click", () => choisirUtilisateur(u));
     $("profils").append(b);
   }
@@ -63,7 +63,7 @@ function choisirUtilisateur(u) {
   $("qui").hidden = true;
   document.body.style.setProperty("--bleu", u.couleur); // couleur de l'utilisateur partout
   document.body.classList.toggle("rose", u.nom === "Céline");
-  $("profil").innerHTML = avatar(u, "avatar mini") + `<span>${u.nom}<br><small class="doux">Changer</small></span>`;
+  $("profil").innerHTML = avatar(u, "avatar mini") + `<span>${echapper(u.nom)}<br><small class="doux">Changer</small></span>`;
   const r = lire("reglages", {});
   $("par-diapo").value = r.parDiapo || 2; $("taille").value = r.taille || 140; $("maj").checked = !!r.maj;
   etat.modeles = lire("modeles", []); etat.chants = []; etat.courant = -1;
