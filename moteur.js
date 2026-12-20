@@ -1,0 +1,394 @@
+// Moteur de « Présentations » (version web) : tout se passe dans le navigateur, rien n'est envoyé.
+// Port fidèle de la version Python : propresenter.py, chants.py, ia.py, page_chants.py.
+// Octets = chaînes « binaires » (un caractère par octet, 0..255) : simple et sans perte.
+
+// ---------- octets ----------
+export const versBinaire = (u8) => { let s = ""; for (let i = 0; i < u8.length; i += 8192) s += String.fromCharCode(...u8.subarray(i, i + 8192)); return s; };
+export const versOctets = (s) => Uint8Array.from(s, (c) => c.charCodeAt(0));
+const utf8 = (s) => versBinaire(new TextEncoder().encode(s));
+const deUtf8 = (s) => new TextDecoder().decode(versOctets(s));
+
+// ---------- .probundle : ZIP (lecture en-tête par en-tête, comme ProPresenter l'écrit) ----------
+async function inflerBrut(u8) {
+  const flux = new Blob([u8]).stream().pipeThrough(new DecompressionStream("deflate-raw"));
+  return new Uint8Array(await new Response(flux).arrayBuffer());
+}
+
+export async function lireBundle(u8) {
+  const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
+  const fichiers = {};
+  let i = 0;
+  while (i + 30 <= u8.length && dv.getUint32(i, true) === 0x04034b50) {
+    const methode = dv.getUint16(i + 8, true);
+    let tailleC = dv.getUint32(i + 18, true);
+    const lnom = dv.getUint16(i + 26, true), lextra = dv.getUint16(i + 28, true);
+    const nom = new TextDecoder().decode(u8.subarray(i + 30, i + 30 + lnom));
+    const ex = i + 30 + lnom;
+    for (let j = 0; j + 4 <= lextra;) { // extra ZIP64 : vraies tailles
+      const ident = dv.getUint16(ex + j, true), lg = dv.getUint16(ex + j + 2, true);
+      if (ident === 1 && lg >= 16) tailleC = Number(dv.getBigUint64(ex + j + 12, true));
+      j += 4 + lg;
+    }
+    const debut = ex + lextra;
+    const brut = u8.subarray(debut, debut + tailleC);
+    fichiers[nom] = methode === 8 ? await inflerBrut(brut) : brut.slice();
+    i = debut + tailleC;
+  }
+  if (!Object.keys(fichiers).length) throw new Error("Ce fichier n'est pas un .probundle lisible.");
+  return fichiers;
+}
+
+const TABLE_CRC = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
+function crc32(u8) { let c = 0xffffffff; for (const o of u8) c = TABLE_CRC[(c ^ o) & 0xff] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; }
+
+export function ecrireBundle(titre, pro) { // ZIP « stocké » (sans compression) contenant « Titre.pro »
+  const nom = new TextEncoder().encode(`${titre}.pro`), data = typeof pro === "string" ? versOctets(pro) : pro;
+  const crc = crc32(data), tete = new DataView(new ArrayBuffer(30)), cen = new DataView(new ArrayBuffer(46)), fin = new DataView(new ArrayBuffer(22));
+  for (const [dv, sig] of [[tete, 0x04034b50], [cen, 0x02014b50]]) dv.setUint32(0, sig, true);
+  tete.setUint16(4, 20, true); tete.setUint16(6, 0x800, true); tete.setUint32(14, crc, true);
+  tete.setUint32(18, data.length, true); tete.setUint32(22, data.length, true); tete.setUint16(26, nom.length, true);
+  cen.setUint16(4, 20, true); cen.setUint16(6, 20, true); cen.setUint16(8, 0x800, true); cen.setUint32(16, crc, true);
+  cen.setUint32(20, data.length, true); cen.setUint32(24, data.length, true); cen.setUint16(28, nom.length, true);
+  const posCen = 30 + nom.length + data.length;
+  fin.setUint32(0, 0x06054b50, true); fin.setUint16(8, 1, true); fin.setUint16(10, 1, true);
+  fin.setUint32(12, 46 + nom.length, true); fin.setUint32(16, posCen, true);
+  return new Blob([tete, nom, data, cen, nom, fin], { type: "application/octet-stream" });
+}
+
+// ---------- Protocol Buffers sans schéma ----------
+function varint(b, i) {
+  let n = 0, mul = 1;
+  for (;;) { const o = b.charCodeAt(i++); n += (o & 0x7f) * mul; if (o < 0x80) return [n, i]; mul *= 128; }
+}
+
+export function champs(b) { // [[numéro, type, valeur]] ; valeur = nombre (type 0) ou chaîne binaire
+  const sortie = [];
+  let i = 0;
+  while (i < b.length) {
+    const debutCle = i;
+    let cle; [cle, i] = varint(b, i);
+    const num = Math.floor(cle / 8), typ = cle % 8;
+    let v;
+    if (typ === 0) { const d = i; [, i] = varint(b, i); v = { brut: b.slice(d, i) }; }
+    else if (typ === 1) { v = b.slice(i, i + 8); i += 8; }
+    else if (typ === 2) { let lg; [lg, i] = varint(b, i); v = b.slice(i, i + lg); i += lg; }
+    else if (typ === 5) { v = b.slice(i, i + 4); i += 4; }
+    else throw new Error(`type protobuf ${typ} inattendu`);
+    if (i > b.length || num === 0 || debutCle === i) throw new Error("protobuf tronqué");
+    sortie.push([num, typ, v]);
+  }
+  return sortie;
+}
+
+function estMessage(v) { try { return typeof v === "string" && v.length > 0 && !!champs(v); } catch { return false; } }
+
+function encVarint(n) { let s = ""; do { let o = n % 128; n = Math.floor(n / 128); s += String.fromCharCode(o | (n ? 0x80 : 0)); } while (n); return s; }
+
+export function encoder(liste) {
+  let s = "";
+  for (const [num, typ, v] of liste) {
+    s += encVarint(num * 8 + typ);
+    s += typ === 0 ? (typeof v === "object" ? v.brut : encVarint(v)) : typ === 2 ? encVarint(v.length) + v : v;
+  }
+  return s;
+}
+
+// ---------- génération d'un chant à partir d'un .pro modèle ----------
+const UUID = /[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}/g;
+const GROUPES = { couplet: "Verse", refrain: "Chorus", pont: "Bridge" };
+const STROKE = "\\strokec3 ";
+
+export function nomGroupe(etiquette) {
+  const m = etiquette.trim().match(/^([\p{L}\p{N}_]+)\s*(\d*)/u);
+  if (m && GROUPES[m[1].toLowerCase()]) return `${GROUPES[m[1].toLowerCase()]} ${m[2] || 1}`;
+  return etiquette.trim();
+}
+
+const nouvelUuid = () => crypto.randomUUID().toUpperCase();
+function renouvelerUuids(b) { const t = {}; return b.replace(UUID, (u) => (t[u] ??= nouvelUuid())); }
+
+const CP1252 = (() => { const m = {}; const d = new TextDecoder("windows-1252"); for (let o = 0x80; o < 0x100; o++) m[d.decode(new Uint8Array([o]))] = o; return m; })();
+function rtfEchapper(texte) {
+  let out = "";
+  for (const c of texte) {
+    const o = c.codePointAt(0);
+    if ("\\{}".includes(c)) out += "\\" + c;
+    else if (c === "\n") out += "\\\n";
+    else if (o < 128) out += c;
+    else if (CP1252[c] !== undefined) out += "\\'" + CP1252[c].toString(16).padStart(2, "0");
+    else for (const u of c.split("")) { const k = u.charCodeAt(0); out += `\\u${k < 32768 ? k : k - 65536}?`; }
+  }
+  return out;
+}
+
+function rtfAvecTexte(rtf, texte) {
+  const fin = rtf.lastIndexOf(STROKE);
+  if (fin < 0) throw new Error("Diapo modèle sans texte reconnaissable.");
+  return rtf.slice(0, fin + STROKE.length) + rtfEchapper(texte) + "}";
+}
+
+function avecRtf(msg, texte) {
+  return encoder(champs(msg).map(([n, t, v]) => {
+    if (t === 2 && v.startsWith("{\\rtf")) v = rtfAvecTexte(v, texte);
+    else if (t === 2 && v.includes("{\\rtf") && estMessage(v)) v = avecRtf(v, texte);
+    return [n, t, v];
+  }));
+}
+
+const uuidDe = (msg) => msg.match(/[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}/)[0];
+const dict = (liste) => Object.fromEntries(liste.map(([n, , x]) => [n, x]));
+
+export function couleursGroupes(pros) {
+  const couleurs = {};
+  for (const pro of pros) for (const [num, , v] of champs(pro)) {
+    if (num !== 12) continue;
+    const tete = dict(champs(dict(champs(v))[1]));
+    if (tete[2] && tete[3] !== undefined) couleurs[deUtf8(tete[2])] ??= tete[3];
+  }
+  return couleurs;
+}
+
+export function estModele(pro) {
+  try { const h = champs(pro); return h.some(([n, , v]) => n === 13 && v.includes(STROKE)) && h.some(([n]) => n === 12); } catch { return false; }
+}
+
+export function creerPro(modele, titre, sections, couleurs = {}) {
+  const haut = champs(modele);
+  const diapo = haut.find(([n, , v]) => n === 13 && v.includes(STROKE))[2];
+  const groupes = [], diapos = [];
+  for (const [etiquette, textes] of sections) {
+    const ids = [];
+    for (const t of textes) {
+      const d = avecRtf(renouvelerUuids(diapo), t);
+      ids.push(uuidDe(d));
+      diapos.push([13, 2, d]);
+    }
+    const nom = nomGroupe(etiquette), base = nom.split(" ")[0];
+    const tete = [[1, 2, encoder([[1, 2, nouvelUuid()]])], [2, 2, utf8(nom)]];
+    const coul = couleurs[nom] ?? Object.entries(couleurs).find(([k]) => k.startsWith(base))?.[1];
+    if (coul !== undefined) tete.push([3, 2, coul]);
+    tete.push([4, 2, ""]);
+    groupes.push([12, 2, encoder([[1, 2, encoder(tete)], ...ids.map((i) => [2, 2, encoder([[1, 2, i]])])])]);
+  }
+  const garde = haut.filter(([n]) => [8, 17, 18].includes(n));
+  return encoder([[2, 2, encoder([[1, 2, nouvelUuid()]])], [3, 2, utf8(titre)],
+    ...garde.filter(([n]) => n === 8), ...groupes, ...diapos, [14, 2, ""], ...garde.filter(([n]) => n !== 8)]);
+}
+
+export function lireChant(pro) { // [(nom de groupe, [texte])] : pour vérifier un fichier
+  const haut = champs(pro), textes = {};
+  for (const [n, , v] of haut) if (n === 13 && v.includes("{\\rtf")) {
+    let rtf = v.slice(v.indexOf("{\\rtf"));
+    if (rtf.includes("}B")) rtf = rtf.slice(0, rtf.indexOf("}B") + 1);
+    textes[uuidDe(v)] = rtfVersTexte(rtf);
+  }
+  return haut.filter(([n]) => n === 12).map(([, , v]) => {
+    const f = champs(v), tete = dict(champs(f[0][2]));
+    return [tete[2] ? deUtf8(tete[2]) : "", f.filter(([k]) => k === 2).map(([, , x]) => textes[uuidDe(x)] ?? "")];
+  });
+}
+
+function rtfVersTexte(rtf) {
+  let s = rtf.includes(STROKE) ? rtf.slice(rtf.lastIndexOf(STROKE) + STROKE.length, -1) : "";
+  const d = new TextDecoder("windows-1252");
+  s = s.replace(/\\'([0-9a-f]{2})/g, (_, h) => d.decode(new Uint8Array([parseInt(h, 16)])));
+  s = s.replace(/\\u(-?\d+)\??/g, (_, n) => String.fromCharCode(((+n % 65536) + 65536) % 65536));
+  s = s.replaceAll("\\\n", "\n").replace(/\\[a-z]+-?\d* ?/g, "");
+  return s.replaceAll("\\{", "{").replaceAll("\\}", "}").replaceAll("\\\\", "\\").trim();
+}
+
+// ---------- chants : lignes du PDF -> texte de travail ----------
+export const ETIQUETTE = /^\s*(couplet|refrain|pont|intro|fin|coda|verse|chorus|bridge)\b[\s\d.:]*$/i;
+const NUMERO = /^\s*(\d+)\s*[.)]\s+(.*)$/;
+const REFRAIN = /^\s*R\s*\/\s*(.*)$/;
+
+export function structurer(lignes, parDiapo = 2, memoire = []) {
+  const blocs = []; let courant = null;
+  const nouveau = (e) => { courant = [e, []]; blocs.push(courant); };
+  const aDesEtiquettes = lignes.some((l) => ETIQUETTE.test(l) || NUMERO.test(l) || REFRAIN.test(l));
+  for (const l of lignes) {
+    let m;
+    if (ETIQUETTE.test(l)) nouveau(l.trim().replace(/:+$/, ""));
+    else if ((m = l.match(NUMERO))) { nouveau(`Couplet ${m[1]}`); courant[1].push(m[2]); }
+    else if ((m = l.match(REFRAIN))) { nouveau("Refrain"); if (m[1]) courant[1].push(m[1]); }
+    else if (!l) { if (!aDesEtiquettes && courant && courant[1].length) courant = null; }
+    else { if (!courant) nouveau(aDesEtiquettes && !blocs.length ? "Titre" : null); courant[1].push(l); }
+  }
+  const pleins = blocs.filter((b) => b[1].length);
+  if (!aDesEtiquettes) etiqueter(pleins.map((b) => b[1].join("\n")), memoire).forEach((e, i) => (pleins[i][0] = e));
+  return pleins.map(([e, ls]) => {
+    const d = []; for (let i = 0; i < ls.length; i += parDiapo) d.push(ls.slice(i, i + parDiapo).join("\n"));
+    return `[${e}]\n` + d.join("\n\n");
+  }).join("\n\n") + "\n";
+}
+
+export function lireStructure(texte) {
+  const sections = [];
+  for (const morceau of texte.trim().split(/\n\s*\n/)) {
+    let lignes = morceau.trim().split(/\r?\n/);
+    if (lignes.length && /^\[.+\]$/.test(lignes[0].trim())) { sections.push([lignes[0].trim().slice(1, -1), []]); lignes = lignes.slice(1); }
+    if (lignes.length && lignes.join("")) { if (!sections.length) sections.push(["", []]); sections.at(-1)[1].push(lignes.join("\n")); }
+  }
+  return sections;
+}
+
+// ---------- IA maison : Titre / Couplet / Refrain / Pont ----------
+const RESSEMBLE = 0.75, RECONNU = 0.85;
+const ANGLAIS = { verse: "Couplet", chorus: "Refrain", bridge: "Pont" };
+
+export function normaliser(t) {
+  return (t.toLowerCase().normalize("NFKD").replace(/\p{M}/gu, "").match(/[\p{L}\p{N}_]+/gu) || []).join(" ");
+}
+
+function blocsCommuns(a, b) { // difflib.SequenceMatcher.get_matching_blocks (sans « junk »)
+  const res = [], pile = [[0, a.length, 0, b.length]];
+  while (pile.length) {
+    const [alo, ahi, blo, bhi] = pile.pop();
+    let bi = alo, bj = blo, bk = 0, j2len = {};
+    for (let i = alo; i < ahi; i++) {
+      const nouv = {};
+      for (let j = blo; j < bhi; j++) if (a[i] === b[j]) {
+        const k = (nouv[j] = (j2len[j - 1] || 0) + 1);
+        if (k > bk) { bi = i - k + 1; bj = j - k + 1; bk = k; }
+      }
+      j2len = nouv;
+    }
+    if (bk) {
+      res.push(bk);
+      if (alo < bi && blo < bj) pile.push([alo, bi, blo, bj]);
+      if (bi + bk < ahi && bj + bk < bhi) pile.push([bi + bk, ahi, bj + bk, bhi]);
+    }
+  }
+  return res.reduce((s, x) => s + x, 0);
+}
+
+export function ressemblance(x, y) {
+  const a = normaliser(x).split(" ").filter(Boolean), b = normaliser(y).split(" ").filter(Boolean);
+  if (!a.length || !b.length) return 0;
+  const commun = blocsCommuns(a, b), mi = Math.min(a.length, b.length), ma = Math.max(a.length, b.length);
+  return Math.max(2 * commun / (a.length + b.length), commun / mi * Math.min(1, 1.5 * mi / ma));
+}
+
+export function sorte(etiq) {
+  const mot = ((etiq || "").trim().split(/\s+/)[0] || "").toLowerCase();
+  return ANGLAIS[mot] || ["Couplet", "Refrain", "Pont", "Titre"].find((s) => s.toLowerCase() === mot) || null;
+}
+
+export function etiqueter(blocs, memoire = []) {
+  const n = blocs.length, famille = [...Array(n).keys()];
+  for (let i = 0; i < n; i++) for (let j = 0; j < i; j++)
+    if (famille[j] === j && ressemblance(blocs[i], blocs[j]) >= RESSEMBLE) { famille[i] = j; break; }
+  const occ = {}; famille.forEach((f) => (occ[f] = (occ[f] || 0) + 1));
+  const fams = Object.keys(occ).map(Number), connu = {};
+  for (const f of fams) {
+    if (normaliser(blocs[f]).length < 25) continue;
+    let meilleur = [0, null];
+    for (const m of memoire) { const r = ressemblance(blocs[f], m.texte); if (r > meilleur[0]) meilleur = [r, m.sorte]; }
+    if (meilleur[0] >= RECONNU) connu[f] = meilleur[1];
+  }
+  const toutes = fams.filter((f) => occ[f] > 1).sort((x, y) => occ[y] - occ[x] || blocs[y].length - blocs[x].length || x - y);
+  if (toutes.length && (toutes.length === 1 || occ[toutes[0]] > occ[toutes[1]] || !Object.values(connu).includes("Refrain")))
+    connu[toutes[0]] = "Refrain"; // la partie la plus chantée de CE chant
+  const refrains = [...Array(n).keys()].filter((i) => connu[famille[i]] === "Refrain");
+  let pontPris = false;
+  for (const f of toutes) {
+    if (connu[f] === "Refrain") continue;
+    const places = [...Array(n).keys()].filter((i) => famille[i] === f);
+    if (refrains.length && places[0] < refrains[0] + 2 && places.every((i) => refrains.includes(i - 1) || refrains.includes(i + 1))) connu[f] = "Refrain";
+    else if (!pontPris && refrains.length > 1 && places[0] > refrains[1]) { connu[f] = "Pont"; pontPris = true; }
+    else connu[f] = "Couplet";
+  }
+  const sortie = [], numeros = {}; let num = 0;
+  blocs.forEach((b, i) => {
+    let s = connu[famille[i]];
+    if (i === 0 && b.trim().split("\n").length === 1 && occ[famille[i]] === 1) s = "Titre";
+    if (!s || s === "Couplet") { if (!(famille[i] in numeros)) numeros[famille[i]] = ++num; s = `Couplet ${numeros[famille[i]]}`; }
+    sortie.push(s);
+  });
+  return sortie;
+}
+
+export function apprendre(memoire, sections) { // corrections de David -> mémoire (dans ce navigateur seulement)
+  const connus = new Set(memoire.map((m) => m.texte));
+  for (const [etiq, texte] of sections) {
+    const s = sorte(etiq), n = normaliser(texte);
+    if (s && s !== "Titre" && n && !connus.has(n)) { memoire.push({ texte: n, sorte: s }); connus.add(n); }
+  }
+  return memoire;
+}
+
+// ---------- découpage final des diapos ----------
+export const LARGEUR_SURE = 1700; // zone du modèle 1837 px ; Helvetica (Mac) ≈ 4 % plus large qu'Arial : marge
+const PONCT = ",;:.!?";
+
+export function couperJoliment(ligne, mesure, largeur = LARGEUR_SURE) {
+  const mots = ligne.split(/\s+/).filter(Boolean), total = mesure(ligne);
+  if (mots.length < 2) return [ligne];
+  const g = (i) => mots.slice(0, i).join(" "), d = (i) => mots.slice(i).join(" ");
+  if (total <= largeur) {
+    const bonnes = [];
+    for (let i = 1; i < mots.length; i++) {
+      const w = mesure(g(i));
+      if (PONCT.includes(mots[i - 1].at(-1)) && w / total > 0.3 && w / total < 0.7) bonnes.push([Math.abs(w - total / 2), i]);
+    }
+    if (total < 0.55 * largeur || !bonnes.length) return [ligne];
+    const i = bonnes.sort((x, y) => x[0] - y[0] || x[1] - y[1])[0][1];
+    return [g(i), d(i)];
+  }
+  const coupes = [];
+  for (let i = 1; i < mots.length; i++) coupes.push([PONCT.includes(g(i).at(-1)) ? 0 : 1, Math.max(mesure(g(i)), mesure(d(i))), g(i), d(i)]);
+  coupes.sort((x, y) => x[0] - y[0] || x[1] - y[1] || (x[2] < y[2] ? -1 : x[2] > y[2] ? 1 : 0));
+  const [, , gg, dd] = coupes[0];
+  return [...couperJoliment(gg, mesure, largeur), ...couperJoliment(dd, mesure, largeur)];
+}
+
+export const majuscule = (d) => d.split("\n").map((l) => l.replace(/^([^\p{L}\p{N}_]*)([\p{L}\p{N}_])/u, (_, a, b) => a + b.toUpperCase())).join("\n");
+const INDICATION = /^\((instru[\p{L}\p{N}_]*|bis|x ?\d+|\d+ ?x)\)$/iu;
+
+export function nettoyer(l) {
+  l = l.replace(/\s*(?:…|\.{2,})[….]*\s*/g, " ").replace(/\s+,/g, ",");
+  return l.replace(/,(?=[^\s\d])/g, ", ").trim();
+}
+
+export function sansLigneSeule(diapos, maxi = 3) {
+  const d = diapos.map((x) => x.split("\n"));
+  let i = 0;
+  while (d.length > 1 && i < d.length) {
+    if (d[i].length === 1) {
+      const j = i > 0 ? i - 1 : i + 1;
+      if (d[j].length + 1 <= maxi) { const a = Math.min(i, j), b = Math.max(i, j); d[a] = d[a].concat(d[b]); d.splice(b, 1); i = 0; continue; }
+      if (d[j].length > 2) d[i] = j < i ? [d[j].pop(), ...d[i]] : [...d[i], d[j].shift()];
+    }
+    i++;
+  }
+  return d.map((x) => x.join("\n"));
+}
+
+export function diaposFinales(texte, mesure, { maxi = 3, majuscules = false } = {}) {
+  const parties = [];
+  for (const [etiq, diapos] of lireStructure(texte)) {
+    let sortie = [];
+    for (const dia of diapos) {
+      const lignes = dia.split("\n").filter((l) => !INDICATION.test(l.trim()) && /[\p{L}\p{N}_]/u.test(l)).map(nettoyer).filter(Boolean);
+      const morceaux = lignes.map((l) => couperJoliment(l, mesure));
+      if (!morceaux.length) continue;
+      if (morceaux.reduce((s, m) => s + m.length, 0) <= Math.min(2, maxi)) { sortie.push(morceaux.flat().join("\n")); continue; }
+      const paquets = [];
+      for (const ms of morceaux) {
+        if (ms.length > maxi) {
+          const p = []; for (let k = 0; k < ms.length; k += 2) p.push(ms.slice(k, k + 2));
+          if (p.at(-1).length === 1) { const seul = p.pop(); p[p.length - 1] = p.at(-1).concat(seul); }
+          paquets.push(...p);
+        } else if (paquets.length && paquets.at(-1).length + ms.length <= 2) paquets[paquets.length - 1] = paquets.at(-1).concat(ms);
+        else paquets.push([...ms]);
+      }
+      sortie.push(...paquets.map((p) => p.join("\n")));
+    }
+    sortie = sansLigneSeule(sortie, maxi);
+    if (sortie.length) parties.push([etiq, majuscules ? sortie.map(majuscule) : sortie]);
+  }
+  return parties;
+}
+
+export const mots = (texte) => texte.split("\n").filter((l) => !ETIQUETTE.test(l) && !/^\s*\[.+\]\s*$/.test(l))
+  .map((l) => l.replace(NUMERO, "$2").replace(REFRAIN, "$1")).join(" ").split(/\s+/).filter(Boolean);
