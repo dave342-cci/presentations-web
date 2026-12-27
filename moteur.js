@@ -219,9 +219,7 @@ const dict = (liste) => Object.fromEntries(liste.map(([n, , x]) => [n, x]));
 
 // Couleurs (RVBA, protobuf) des groupes absents du modèle choisi : sinon ils arrivent sans couleur dans ProPresenter.
 const COULEURS_DEFAUT = Object.fromEntries(Object.entries({
-  "Verse 1": "1d0000803f250000803f", "Verse 2": "150000803f250000803f", "Verse 3": "0d0000803f150000003f250000803f",
-  "Verse 4": "0d91ff7f3f1599fd7f3f1d21ff273d250000803f", "Chorus 1": "0d0000803f250000803f",
-  "Chorus 2": "0d0000003f1d0000003f250000803f", "Bridge 1": "0d0000803f150000803f1d0000803f250000803f",
+  "Verse 1": "1d0000803f250000803f", "Chorus 1": "0d0000803f250000803f", "Bridge 1": "0d0000803f150000803f1d0000803f250000803f",
 }).map(([nom, hexa]) => [nom, hexa.replace(/../g, (o) => String.fromCharCode(parseInt(o, 16)))]));
 
 export function couleursGroupes(pros) {
@@ -249,9 +247,9 @@ export function creerPro(modele, titre, sections, couleurs = {}) {
       ids.push(uuidDe(d));
       diapos.push([13, 2, d]);
     }
-    const nom = nomGroupe(etiquette), base = nom.split(" ")[0];
+    const nom = nomGroupe(etiquette), base = nom.split(" ")[0]; // même couleur pour tous les couplets, tous les refrains, tous les ponts
     const tete = [[1, 2, encoder([[1, 2, nouvelUuid()]])], [2, 2, utf8(nom)]];
-    const coul = couleurs[nom] ?? Object.entries(couleurs).find(([k]) => k.startsWith(base))?.[1];
+    const coul = couleurs[`${base} 1`] ?? couleurs[nom];
     if (coul !== undefined) tete.push([3, 2, coul]);
     tete.push([4, 2, ""]);
     groupes.push([12, 2, encoder([[1, 2, encoder(tete)], ...ids.map((i) => [2, 2, encoder([[1, 2, i]])])])]);
@@ -284,24 +282,49 @@ function rtfVersTexte(rtf) {
 }
 
 // ---------- chants : lignes du PDF -> texte de travail ----------
-export const ETIQUETTE = /^\s*(couplet|refrain|pont|intro|fin|coda|verse|chorus|bridge)\b[\s\d.:]*$/i;
+const NOMS = { couplet: "Couplet", strophe: "Couplet", verset: "Couplet", verse: "Couplet", refrain: "Refrain", chorus: "Refrain", choeur: "Refrain",
+  pont: "Pont", bridge: "Pont", intro: "Intro", introduction: "Intro", fin: "Fin", final: "Fin", outro: "Fin", coda: "Coda" };
+const TITRE_PARTIE = /^[\s[(*_–—•-]*(?:(\d+)\s*(?:ère|er|ème|eme|e)\s+)?(couplet|strophe|verset|verse|refrain|chorus|ch(?:œ|oe)ur|pont|bridge|introduction|intro|final|fin|outro|coda)s?(?![\p{L}\p{N}'’])\s*(?:n\s*[°o]\s*)?(\d+(?!\d|\s*(?:x|×|fois)))?(.*)$/iu;
+const SANS_PAROLES = /^[\s\])*_.:–—-]*(?:[([]?\s*(?:[x×]\s*\d+|\d+\s*(?:[x×]|fois)|bis|ter)\s*[)\]]?[\s\])*_.:–—-]*)?$/i;
 const NUMERO = /^\s*(\d+)\s*[.)]\s+(.*)$/;
-const REFRAIN = /^\s*R\s*\/\s*(.*)$/;
+const REFRAIN = /^\s*(?:R\s*[/:]|Réf?\s*[.:/])\s*(.*)$/;
+
+export function lireEtiquette(ligne) { // « REFRAIN (x2) », « 2e couplet », « [Chorus] », « Refrain : paroles » -> { nom, reste } ; sinon null
+  let m = ligne.match(TITRE_PARTIE);
+  if (m) {
+    const nom = NOMS[m[2].toLowerCase().replace("œ", "oe")], num = m[1] || m[3];
+    const paroles = SANS_PAROLES.test(m[4]) ? "" : m[4].match(/^[\s\])*_]*(?:\([^)]*\)\s*)?[:\])]\s*(\S.*)$/)?.[1];
+    if (paroles !== undefined) return { nom: num ? `${nom} ${num}` : nom, reste: paroles };
+  }
+  if ((m = ligne.match(NUMERO))) return { nom: `Couplet ${m[1]}`, reste: m[2] };
+  if ((m = ligne.match(REFRAIN))) return { nom: "Refrain", reste: m[1] };
+  return null;
+}
 
 export function structurer(lignes, parDiapo = 2, memoire = []) {
   const blocs = []; let courant = null;
   const nouveau = (e) => { courant = [e, []]; blocs.push(courant); };
-  const aDesEtiquettes = lignes.some((l) => ETIQUETTE.test(l) || NUMERO.test(l) || REFRAIN.test(l));
-  for (const l of lignes) {
-    let m;
-    if (ETIQUETTE.test(l)) nouveau(l.trim().replace(/\s*:+$/, ""));
-    else if ((m = l.match(NUMERO))) { nouveau(`Couplet ${m[1]}`); courant[1].push(m[2]); }
-    else if ((m = l.match(REFRAIN))) { nouveau("Refrain"); if (m[1]) courant[1].push(m[1]); }
-    else if (!l) { if (!aDesEtiquettes && courant && courant[1].length) courant = null; }
-    else { if (!courant) nouveau(aDesEtiquettes && !blocs.length ? "Titre" : null); courant[1].push(l); }
-  }
+  const lues = lignes.map(lireEtiquette), aDesEtiquettes = lues.some(Boolean);
+  const coupletsEcrits = lues.some((e) => e && sorte(e.nom) === "Couplet");
+  lignes.forEach((l, i) => {
+    const e = lues[i];
+    if (e) { nouveau(e.nom); if (e.reste) courant[1].push(e.reste); }
+    else if (!l) { if (!coupletsEcrits && courant?.[1].length) courant = null; } // seul « Refrain » est écrit : la ligne vide le termine
+    else { if (!courant) nouveau(aDesEtiquettes && coupletsEcrits ? "Titre" : null); courant[1].push(l); }
+  });
+  blocs.forEach((b, i) => { // « Refrain » écrit seul = on rechante le dernier refrain
+    if (b[1].length || sorte(b[0]) !== "Refrain") return;
+    const avant = blocs.slice(0, i).filter((x) => x[1].length && sorte(x[0]) === "Refrain").at(-1);
+    if (avant) b[1] = [...avant[1]];
+  });
   const pleins = blocs.filter((b) => b[1].length);
   if (!aDesEtiquettes) etiqueter(pleins.map((b) => b[1].join("\n")), memoire).forEach((e, i) => (pleins[i][0] = e));
+  let num = 0;
+  pleins.forEach((b, i) => { // parties sans nom, et couplets sans numéro
+    if (!b[0]) b[0] = i === 0 && b[1].length === 1 ? "Titre" : "Couplet";
+    if (b[0] === "Couplet") b[0] = `Couplet ${++num}`;
+    else if (sorte(b[0]) === "Couplet") num = Math.max(num, +b[0].match(/\d+/)?.[0] || 0);
+  });
   return pleins.map(([e, ls]) => {
     const d = []; for (let i = 0; i < ls.length; i += parDiapo) d.push(ls.slice(i, i + parDiapo).join("\n"));
     return `[${e}]\n` + d.join("\n\n");
@@ -395,6 +418,7 @@ export function etiqueter(blocs, memoire = []) {
 }
 
 export function etiqueterDiapos(blocs, memoire = []) { // une diapo PowerPoint = un bloc ; diapos voisines de même sorte = une seule partie
+  if (blocs.some((b) => b.split("\n").some(lireEtiquette))) return structurer(blocs.flatMap((b) => [...b.split("\n"), ""]), 2, memoire);
   const parties = []; let couplet = 0;
   etiqueter(blocs, memoire).forEach((e, i) => {
     const s = sorte(e);
@@ -405,7 +429,12 @@ export function etiqueterDiapos(blocs, memoire = []) { // une diapo PowerPoint =
 }
 
 export function avecEtiquettes(texte, parDiapo = 2, memoire = []) { // texte collé ou tapé sans [Refrain]… : on les trouve
-  if (!texte.trim() || /^\s*\[.+\]\s*$/m.test(texte)) return texte;
+  if (!texte.trim()) return texte;
+  if (/^\s*\[.+\]\s*$/m.test(texte)) // déjà étiqueté : seules les lignes « Refrain », « Couplet 2 »… ajoutées à la main sont converties
+    return texte.split("\n").map((l) => {
+      const e = /^\s*\[.+\]\s*$/.test(l) || !TITRE_PARTIE.test(l) ? null : lireEtiquette(l);
+      return e && !e.reste && ["Couplet", "Refrain", "Pont"].includes(sorte(e.nom)) ? `\n[${e.nom}]` : l;
+    }).join("\n");
   return structurer(texte.split(/\r?\n/).map((l) => l.trim()), parDiapo, memoire);
 }
 
@@ -491,5 +520,5 @@ export function diaposFinales(texte, mesure, { maxi = 3, majuscules = false } = 
   return parties;
 }
 
-export const mots = (texte) => texte.split("\n").filter((l) => !ETIQUETTE.test(l) && !/^\s*\[.+\]\s*$/.test(l))
-  .map((l) => l.replace(NUMERO, "$2").replace(REFRAIN, "$1")).join(" ").split(/\s+/).filter(Boolean);
+export const mots = (texte) => texte.split("\n").filter((l) => !/^\s*\[.+\]\s*$/.test(l))
+  .map((l) => lireEtiquette(l)?.reste ?? l).join(" ").split(/\s+/).filter(Boolean);

@@ -1,7 +1,7 @@
 ﻿// Interface de « Présentations » (web). Le travail se fait dans ce navigateur : aucun envoi.
-import * as M from "./moteur.js?v=1.6";
+import * as M from "./moteur.js?v=1.7";
 
-const VERSION = "Version web 1.6";
+const VERSION = "Version web 1.7";
 const CREDITS = "© 2026 David Akpan · Tous droits réservés";
 const EMPREINTE_CREDITS = "f9916e8047e13f54f09c2c792f1b73393b6ae708cb8035b679de0d9ae00b5f80";
 const PDFJS = "https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/";
@@ -189,8 +189,10 @@ async function lignesPage(page) { // lignes du texte, '' quand l'écart vertical
     else lignes.push({ t: m.t, y: m.y });
   }
   const pleines = lignes.map((l) => ({ t: l.t.replace(/\s+/g, " ").trim(), y: l.y })).filter((l) => l.t);
+  if (pleines.length > 1 && /^[-–\s]*\d{1,3}[-–\s]*$/.test(pleines.at(-1).t)) pleines.pop(); // numéro de page
   const pas = pleines.slice(1).map((l, i) => pleines[i].y - l.y);
-  const tri = [...pas].sort((a, b) => a - b), normal = tri.length ? (tri.length % 2 ? tri[(tri.length - 1) / 2] : (tri[tri.length / 2 - 1] + tri[tri.length / 2]) / 2) : 0;
+  // interligne normal = quart inférieur : avec des strophes de 2 lignes, la moitié des écarts sont des lignes vides
+  const normal = [...pas].sort((a, b) => a - b)[Math.floor(pas.length / 4)] || 0;
   const sortie = [];
   pleines.forEach((l, i) => { if (i && normal && pas[i - 1] > normal * 1.4) sortie.push(""); sortie.push(l.t); });
   return sortie;
@@ -233,7 +235,7 @@ async function ouvrir(fichiers) {
 }
 
 function ajouterChant(nom, lignes, texte, ocr = false) {
-  etat.chants.push({ nom, lignes, ocr, texte });
+  etat.chants.push({ nom, lignes, ocr, texte, origine: M.mots(texte).join(" ") });
   $("choix").add(new Option(nom));
   $("choix").selectedIndex = etat.chants.length - 1;
   changerChant();
@@ -312,7 +314,7 @@ function noter(source, cree, conversion) {
 function exporter() {
   const c = etat.chants[etat.courant], texte = $("editeur").value;
   if (!texte.trim()) return info("Rien à exporter : ouvrez d'abord un PDF.", true);
-  if (c?.lignes && M.mots(texte).join(" ") !== M.mots(c.lignes.join("\n")).join(" ")
+  if (c?.lignes && M.mots(texte).join(" ") !== c.origine
       && !confirm("Le texte ne contient plus exactement les mêmes mots que le PDF (corrections, ajouts ou suppressions). Exporter quand même ?")) return;
   try {
     const titre = c ? c.nom : "Chant";
