@@ -7,7 +7,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Présentations — atelier de préparation</title>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='22' fill='%230a84ff'/><text x='50' y='68' font-size='56' text-anchor='middle' fill='white'>♪</text></svg>">
-<link rel="stylesheet" href="style.css?v=1.12">
+<link rel="stylesheet" href="style.css?v=1.13">
 </head>
 <body>
 <div id="appli">
@@ -81,6 +81,13 @@
     <table><thead><tr><th>Date</th><th>Par</th><th>Problème</th></tr></thead><tbody id="pb-liste"></tbody></table>
   </section>
 </div>
+<div id="selection" role="toolbar" aria-label="Diapos sélectionnées" hidden>
+  <strong id="sel-nb" aria-live="polite"></strong>
+  <select id="sel-type" aria-label="Changer le type des diapos sélectionnées"></select>
+  <button id="sel-partie" title="Ajouter les autres diapos du même couplet, refrain…">+ Toute la partie</button>
+  <button id="sel-supprimer">Supprimer</button>
+  <button id="sel-vider">Désélectionner</button>
+</div>
 <dialog id="ed" aria-labelledby="ed-titre">
   <div class="ed-tete"><h2 id="ed-titre">Diapo</h2><button data-action="fermer" aria-label="Fermer sans enregistrer">✕</button></div>
   <canvas id="ed-apercu"></canvas>
@@ -102,6 +109,6 @@
 </dialog>
 <div id="qui" hidden><div><h2>Vous êtes qui ?</h2><div class="profils" id="profils"></div></div></div>
 <div id="attente" hidden><div><div class="roue"></div><p id="attente-texte">Lecture…</p></div></div>
-<script type="module" src="app.js?v=1.12"></script>
+<script type="module" src="app.js?v=1.13"></script>
 </body>
 </html>

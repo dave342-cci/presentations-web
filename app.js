@@ -1,7 +1,7 @@
 ﻿// Interface de « Présentations » (web). Le travail se fait dans ce navigateur : aucun envoi.
-import * as M from "./moteur.js?v=1.12";
+import * as M from "./moteur.js?v=1.13";
 
-const VERSION = "Version web 1.12";
+const VERSION = "Version web 1.13";
 const CREDITS = "© 2026 David Akpan · Tous droits réservés";
 const EMPREINTE_CREDITS = "f9916e8047e13f54f09c2c792f1b73393b6ae708cb8035b679de0d9ae00b5f80";
 const PDFJS = "https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/";
@@ -67,7 +67,7 @@ function choisirUtilisateur(u) {
   const r = lire("reglages", {});
   $("par-diapo").value = r.parDiapo || 2; $("taille").value = r.taille || 140; $("maj").checked = !!r.maj;
   etat.modeles = lire("modeles", []); etat.chants = []; etat.courant = -1;
-  $("choix").replaceChildren(); $("editeur").value = ""; $("apercu").replaceChildren();
+  $("choix").replaceChildren(); $("editeur").value = ""; $("apercu").replaceChildren(); viderSelection();
   afficherModele(); afficherBiblio();
   info(`Bonjour ${u.nom} ! ① Ouvrez un ou plusieurs PDF de chants. Tout reste sur cet appareil.`);
 }
@@ -176,22 +176,26 @@ function apercu() {
       const bloc = document.createElement("div"), p = document.createElement("p"), carre = document.createElement("i"), c = document.createElement("canvas");
       const index = n - 1, type = document.createElement("select");
       bloc.className = "diapo";
-      type.append(...choixTypes(noms, etiq || "Diapo")); type.title = "Changer le type de toute la partie";
+      type.append(...choixTypes(noms, etiq || "Diapo")); type.title = "Changer le type de cette diapo (ou des diapos cochées)";
       type.setAttribute("aria-label", `Type de la diapo ${n}`);
       type.addEventListener("change", () => changerType(index, type.value));
       c.tabIndex = 0; c.setAttribute("role", "button"); c.title = "Cliquer pour modifier";
       c.setAttribute("aria-label", `Modifier la diapo ${n}, ${etiq || "Diapo"} : ${d.replace(/\n/g, " ")}`);
-      c.addEventListener("click", () => modifierDiapo(index));
+      c.addEventListener("click", (ev) => ev.shiftKey || ev.metaKey || ev.ctrlKey ? cocher(index, ev.shiftKey) : modifierDiapo(index));
+      const coche = document.createElement("input");
+      coche.type = "checkbox"; coche.title = "Sélectionner (Maj + clic : jusqu'ici)"; coche.setAttribute("aria-label", `Sélectionner la diapo ${n}`);
+      coche.addEventListener("click", (ev) => cocher(index, ev.shiftKey));
       c.addEventListener("keydown", (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); modifierDiapo(index); } });
       if (lignesEcran(d) > 3) { bloc.classList.add("trop"); trop++; }
       carre.style.background = COULEURS[M.sorte(etiq)] || "#636366";
-      p.append(carre, `${n}.`, type);
+      p.append(coche, carre, `${n}.`, type);
       dessiner(c, d);
       bloc.append(p, c);
       frag.append(bloc);
     }
   }
   $("apercu").replaceChildren(frag);
+  viderSelection();
   if (trop) info(`${trop} diapo(s) dépassent 3 lignes (encadrées en rouge) : coupez-les avec une ligne vide.`, true);
 }
 
@@ -220,9 +224,52 @@ function garderDiapos(r) {
   apercu();
 }
 
-function changerType(i, nom) { // menu au-dessus de la diapo : toute la partie
+// ---------- sélection de plusieurs diapos ----------
+const selection = new Set(); let derniere = 0;
+
+function montrerSelection() {
+  [...$("apercu").children].forEach((bloc, i) => {
+    bloc.classList.toggle("choisie", selection.has(i));
+    bloc.querySelector("input").checked = selection.has(i);
+  });
+  $("selection").hidden = !selection.size;
+  $("sel-nb").textContent = selection.size > 1 ? `${selection.size} diapos sélectionnées` : "1 diapo sélectionnée";
+  if (selection.size) {
+    const noms = [...document.querySelectorAll(".diapo select")].map((x) => x.value);
+    $("sel-type").replaceChildren(new Option("Changer en…", ""), ...choixTypes(noms, "Titre"));
+    $("sel-type").value = "";
+  }
+}
+function viderSelection() { selection.clear(); montrerSelection(); }
+
+function cocher(i, jusquIci) { // Maj + clic : toutes les diapos depuis la dernière cochée
+  if (jusquIci && selection.size) for (let k = Math.min(i, derniere); k <= Math.max(i, derniere); k++) selection.add(k);
+  else if (!selection.delete(i)) selection.add(i);
+  derniere = i;
+  montrerSelection();
+}
+
+function etendreSelection() { // toutes les diapos des parties cochées
   lireDiapos();
-  garderDiapos(M.changerNom(diapos, i, nom, true));
+  const parties = new Set([...selection].map((i) => diapos[i].partie));
+  diapos.forEach((d, i) => parties.has(d.partie) && selection.add(i));
+  montrerSelection();
+}
+
+function changerTypes(cibles, nom) {
+  if (!nom) return;
+  lireDiapos();
+  garderDiapos([...cibles].sort((a, b) => a - b).reduce((r, i) => M.changerNom(r, i, nom, false), diapos));
+}
+
+function supprimerSelection() {
+  lireDiapos();
+  if (selection.size === diapos.length) return info("Gardez au moins une diapo.", true);
+  garderDiapos(diapos.filter((_, i) => !selection.has(i)));
+}
+
+function changerType(i, nom) { // menu au-dessus d'une diapo : elle seule, ou toutes les cochées si elle en fait partie
+  changerTypes(selection.has(i) ? selection : [i], nom);
   $("apercu").children[i]?.querySelector("select").focus({ preventScroll: true });
 }
 
@@ -232,7 +279,7 @@ function modifierDiapo(i) {
   const d = diapos[i];
   $("ed-nom").replaceChildren(...choixTypes(diapos.map((x) => x.nom), d.nom));
   const taillePartie = diapos.filter((x) => x.partie === d.partie).length;
-  $("ed-toute").checked = true; $("ed-toute-ligne").hidden = taillePartie < 2;
+  $("ed-toute").checked = false; $("ed-toute-ligne").hidden = taillePartie < 2;
   $("ed-toute-nb").textContent = taillePartie;
   $("ed-titre").textContent = `Diapo ${i + 1} sur ${diapos.length}`;
   $("ed-texte").value = d.texte;
@@ -580,6 +627,11 @@ $("par-diapo").addEventListener("change", () => { garder(); redecouper(); });
 $("taille").addEventListener("change", () => { garder(); apercu(); });
 $("maj").addEventListener("change", () => { garder(); apercu(); });
 $("defaire").addEventListener("click", defaire);
+$("sel-type").addEventListener("change", (e) => changerTypes(selection, e.target.value));
+$("sel-partie").addEventListener("click", etendreSelection);
+$("sel-supprimer").addEventListener("click", supprimerSelection);
+$("sel-vider").addEventListener("click", viderSelection);
+addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("ed").open && selection.size) viderSelection(); });
 $("ed-texte").addEventListener("input", apercuDiapo);
 $("ed").addEventListener("click", (e) => { if (e.target === $("ed")) $("ed").close(); }); // clic à côté = fermer sans enregistrer
 document.querySelectorAll("#ed [data-action]").forEach((b) => b.addEventListener("click", () => b.dataset.action === "fermer" ? $("ed").close() : appliquerDiapo(b.dataset.action)));
