@@ -119,6 +119,30 @@ export async function lirePptx(u8) {
   return { info, texte: diapos.join("\n\n") + "\n" };
 }
 
+// ---------- Word (.docx) : lignes du texte ----------
+export async function lireDocx(u8) {
+  const doc = (await lireZip(u8))["word/document.xml"];
+  if (!doc) throw new Error("Ce fichier Word est illisible.");
+  const xml = new DOMParser().parseFromString(new TextDecoder().decode(doc), "application/xml");
+  for (const f of [...xml.getElementsByTagName("mc:Fallback")]) f.remove(); // copie des zones de texte pour les vieux Word
+  const paras = [...xml.getElementsByTagName("w:p")].map((p) => {
+    let t = "";
+    for (const e of p.getElementsByTagName("*")) {
+      let dans = e.parentNode;
+      while (dans.nodeName !== "w:p") dans = dans.parentNode;
+      if (dans !== p) continue; // zone de texte : lue avec son propre paragraphe
+      if (e.nodeName === "w:t") t += e.textContent;
+      else if (e.nodeName === "w:br" || e.nodeName === "w:cr") t += "\n";
+      else if (e.nodeName === "w:tab") t += " ";
+    }
+    const style = p.getElementsByTagName("w:pStyle")[0]?.getAttribute("w:val") || "";
+    return { lignes: t.split("\n").map((l) => l.replace(/\s+/g, " ").trim()), titre: /^(title|titre|heading|sous-?titre)/i.test(style) };
+  });
+  // aucune ligne vide, mais des paragraphes de plusieurs lignes : chaque paragraphe est une partie
+  const separer = !paras.some((p) => p.lignes.every((l) => !l)) && paras.filter((p) => p.lignes.length > 1).length > 1;
+  return paras.flatMap((p, i) => [...p.lignes, ...(separer || (p.titre && !paras[i + 1]?.titre) ? [""] : [])]);
+}
+
 export function risques(info, cible) {
   const r = [];
   if (info.polices?.length) r.push("Polices utilisées (installez-les sur le Mac si besoin) : " + info.polices.join(", "));
@@ -421,6 +445,11 @@ export function sorte(etiq) {
   return ANGLAIS[mot] || ["Couplet", "Refrain", "Pont", "Titre"].find((s) => s.toLowerCase() === mot) || null;
 }
 
+function contientTitre(titre, bloc) { // au moins 3 mots du titre à la suite, et plus de la moitié : « C'est toi que mon coeur aime »
+  const t = normaliser(titre).split(" "), b = ` ${normaliser(bloc)} `, k = Math.max(3, Math.ceil(t.length * 0.6));
+  return t.some((_, i) => i + k <= t.length && b.includes(` ${t.slice(i, i + k).join(" ")} `));
+}
+
 export function etiqueter(blocs, memoire = []) {
   const n = blocs.length, famille = [...Array(n).keys()];
   for (let i = 0; i < n; i++) for (let j = 0; j < i; j++)
@@ -438,6 +467,7 @@ export function etiqueter(blocs, memoire = []) {
   const toutes = fams.filter((f) => occ[f] > 1).sort((x, y) => occ[y] - occ[x] || (x === ouverture) - (y === ouverture) || blocs[y].length - blocs[x].length || x - y);
   if (toutes.length && (toutes.length === 1 || occ[toutes[0]] > occ[toutes[1]] || !Object.values(connu).includes("Refrain")))
     connu[toutes[0]] = "Refrain"; // la partie la plus chantée de CE chant
+  if (titre) for (const f of toutes) if (f !== ouverture && contientTitre(blocs[0], blocs[f])) connu[f] = "Refrain"; // une partie répétée qui cite le titre
   const refrains = [...Array(n).keys()].filter((i) => connu[famille[i]] === "Refrain");
   let pontPris = false;
   for (const f of toutes) {

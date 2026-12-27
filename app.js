@@ -1,7 +1,7 @@
 ﻿// Interface de « Présentations » (web). Le travail se fait dans ce navigateur : aucun envoi.
-import * as M from "./moteur.js?v=1.14";
+import * as M from "./moteur.js?v=1.15";
 
-const VERSION = "Version web 1.14";
+const VERSION = "Version web 1.15";
 const CREDITS = "© 2026 David Akpan · Tous droits réservés";
 const EMPREINTE_CREDITS = "f9916e8047e13f54f09c2c792f1b73393b6ae708cb8035b679de0d9ae00b5f80";
 const PDFJS = "https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/";
@@ -69,7 +69,7 @@ function choisirUtilisateur(u) {
   etat.modeles = lire("modeles", []); etat.chants = []; etat.courant = -1;
   $("choix").replaceChildren(); $("editeur").value = ""; $("apercu").replaceChildren(); viderSelection();
   afficherModele(); afficherBiblio();
-  info(`Bonjour ${u.nom} ! ① Ouvrez un ou plusieurs PDF de chants. Tout reste sur cet appareil.`);
+  info(`Bonjour ${u.nom} ! ① Ouvrez un ou plusieurs chants (PDF ou Word). Tout reste sur cet appareil.`);
 }
 
 // ---------- crédits protégés ----------
@@ -154,18 +154,20 @@ function sectionsDe(texte, manuel) {
   });
 }
 
+const CHANT = /\.(pdf|docx)$/i;
+
 function coller(ev) {
-  const pdfs = [...(ev.clipboardData?.files || [])].filter((f) => /\.pdf$/i.test(f.name));
-  if (pdfs.length) { ev.preventDefault(); ouvrir(pdfs); return; } // le fichier PDF lui-même a été copié
+  const pdfs = [...(ev.clipboardData?.files || [])].filter((f) => CHANT.test(f.name));
+  if (pdfs.length) { ev.preventDefault(); ouvrir(pdfs); return; } // le fichier lui-même a été copié
   const avant = $("editeur").value;
   setTimeout(() => {
-    const colle = $("editeur").value;
+    const colle = $("editeur").value.replace(/[\v\u2028\u2029]/g, "\n"); // Word : retours à la ligne « Maj + Entrée »
     if (!colle.trim() || /^\s*\[.+\]\s*$/m.test(colle)) return completerEditeur();
     const lignes = colle.split(/\r?\n/).map((l) => l.trim()), texte = etiquete(colle); // tout le texte est neuf : un nouveau chant
     const nom = M.lireStructure(texte)[0][1][0].replace(/\n/g, " ").replace(/[\\/:*?"<>|]/g, "").slice(0, 60).trim() || "Chant";
     $("editeur").value = avant;
     ajouterChant(nom, lignes, texte);
-    info("Texte collé. Si vous avez le PDF, ouvrez-le plutôt avec « ① Ouvrir des PDF… » : le titre et les parties y sont mieux reconnus.");
+    info("Texte collé. Si vous avez le PDF ou le Word, ouvrez-le plutôt avec « ① Ouvrir des chants… » : le titre et les parties y sont mieux reconnus.");
   });
 }
 
@@ -406,14 +408,15 @@ async function lirePdf(fichier) {
 }
 
 async function ouvrir(fichiers) {
-  fichiers = [...fichiers].filter((f) => /\.pdf$/i.test(f.name));
-  if (!fichiers.length) return;
+  const recus = [...fichiers];
+  fichiers = recus.filter((f) => CHANT.test(f.name));
+  if (!fichiers.length) { if (recus.some((f) => !/\.(probundle|json)$/i.test(f.name))) info("Ouvrez un PDF ou un Word (.docx). Un ancien .doc : enregistrez-le d'abord en .docx.", true); return; }
   const erreurs = [];
   for (const [i, f] of fichiers.entries()) {
     attente(`Lecture de « ${f.name} » (${i + 1}/${fichiers.length})…\nUn PDF scanné peut prendre quelques secondes.`);
     try {
-      const { lignes, ocr } = await lirePdf(f);
-      ajouterChant(f.name.replace(/\.pdf$/i, ""), lignes, M.structurer(lignes, +$("par-diapo").value || 2, memoire()), ocr);
+      const { lignes, ocr } = /\.docx$/i.test(f.name) ? { lignes: await M.lireDocx(new Uint8Array(await f.arrayBuffer())), ocr: false } : await lirePdf(f);
+      ajouterChant(f.name.replace(CHANT, ""), lignes, M.structurer(lignes, +$("par-diapo").value || 2, memoire()), ocr);
     } catch (e) { erreurs.push(`${f.name} : ${e.message}`); }
   }
   attente(null);
@@ -499,7 +502,7 @@ function noter(source, cree, conversion) {
 
 function exporter() {
   const c = etat.chants[etat.courant], texte = $("editeur").value;
-  if (!texte.trim()) return info("Rien à exporter : ouvrez d'abord un PDF.", true);
+  if (!texte.trim()) return info("Rien à exporter : ouvrez d'abord un chant.", true);
   if (c?.lignes && M.mots(texte).join(" ") !== c.origine
       && !confirm("Le texte ne contient plus exactement les mêmes mots que le PDF (corrections, ajouts ou suppressions). Exporter quand même ?")) return;
   try {
@@ -511,7 +514,7 @@ function exporter() {
 }
 
 async function exporterTous() {
-  if (!etat.chants.length) return info("Ouvrez d'abord un ou plusieurs PDF (vous pouvez en sélectionner plusieurs d'un coup).", true);
+  if (!etat.chants.length) return info("Ouvrez d'abord un ou plusieurs chants (vous pouvez en sélectionner plusieurs d'un coup).", true);
   apercu();
   let faits = 0; const erreurs = [];
   for (const c of etat.chants) {
@@ -655,6 +658,7 @@ addEventListener("drop", (e) => {
   const f = [...e.dataTransfer.files];
   const modeles = f.filter((x) => /\.(probundle|json)$/i.test(x.name));
   if (modeles.length) choisirModeles(modeles);
-  if (!$("page-convertir").hidden && f[0]) return choisirConversion(f[0]);
+  if (!$("page-convertir").hidden && f[0] && !/\.docx$/i.test(f[0].name)) return choisirConversion(f[0]);
+  allerA("chants");
   ouvrir(f);
 });
