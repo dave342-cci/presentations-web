@@ -217,6 +217,13 @@ function avecRtf(msg, texte) {
 const uuidDe = (msg) => msg.match(/[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}/)[0];
 const dict = (liste) => Object.fromEntries(liste.map(([n, , x]) => [n, x]));
 
+// Couleurs (RVBA, protobuf) des groupes absents du modèle choisi : sinon ils arrivent sans couleur dans ProPresenter.
+const COULEURS_DEFAUT = Object.fromEntries(Object.entries({
+  "Verse 1": "1d0000803f250000803f", "Verse 2": "150000803f250000803f", "Verse 3": "0d0000803f150000003f250000803f",
+  "Verse 4": "0d91ff7f3f1599fd7f3f1d21ff273d250000803f", "Chorus 1": "0d0000803f250000803f",
+  "Chorus 2": "0d0000003f1d0000003f250000803f", "Bridge 1": "0d0000803f150000803f1d0000803f250000803f",
+}).map(([nom, hexa]) => [nom, hexa.replace(/../g, (o) => String.fromCharCode(parseInt(o, 16)))]));
+
 export function couleursGroupes(pros) {
   const couleurs = {};
   for (const pro of pros) for (const [num, , v] of champs(pro)) {
@@ -224,7 +231,7 @@ export function couleursGroupes(pros) {
     const tete = dict(champs(dict(champs(v))[1]));
     if (tete[2] && tete[3] !== undefined) couleurs[deUtf8(tete[2])] ??= tete[3];
   }
-  return couleurs;
+  return { ...COULEURS_DEFAUT, ...couleurs };
 }
 
 export function estModele(pro) {

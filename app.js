@@ -1,7 +1,7 @@
 ﻿// Interface de « Présentations » (web). Le travail se fait dans ce navigateur : aucun envoi.
-import * as M from "./moteur.js?v=1.4";
+import * as M from "./moteur.js?v=1.5";
 
-const VERSION = "Version web 1.4";
+const VERSION = "Version web 1.5";
 const CREDITS = "© 2026 David Akpan · Tous droits réservés";
 const EMPREINTE_CREDITS = "f9916e8047e13f54f09c2c792f1b73393b6ae708cb8035b679de0d9ae00b5f80";
 const PDFJS = "https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/";
@@ -255,18 +255,29 @@ function afficherModele() {
   $("etat-modele").textContent = etat.modeles.length ? `Modèle prêt (${etat.modeles.length} fichier${etat.modeles.length > 1 ? "s" : ""})` : "Aucun modèle : choisissez un de vos chants .probundle";
 }
 async function choisirModeles(fichiers) {
-  const pros = [];
+  const pros = [], mem = memoire(), avant = mem.length;
   for (const f of fichiers) {
     try {
+      if (/\.json$/i.test(f.name)) { // ia_memoire.json de l'appli : reste dans ce navigateur
+        const lu = JSON.parse(await f.text());
+        if (!Array.isArray(lu) || !lu.every((m) => typeof m?.texte === "string" && ["Couplet", "Refrain", "Pont"].includes(m.sorte))) throw new Error("ce n'est pas une mémoire de chants.");
+        const connus = new Set(mem.map((m) => m.texte));
+        for (const { texte, sorte } of lu) if (!connus.has(texte)) { mem.push({ texte, sorte }); connus.add(texte); }
+        continue;
+      }
       for (const [nom, o] of Object.entries(await M.lireBundle(new Uint8Array(await f.arrayBuffer()))))
         if (nom.endsWith(".pro")) pros.push(M.versBinaire(o));
-    } catch (e) { info(`${f.name} : ${e.message}`, true); }
+    } catch (e) { return info(`${f.name} : ${e.message}`, true); }
   }
+  for (const p of pros) M.apprendre(mem, M.lireChant(p).map(([g, d]) => [g, d.join("\n")]));
+  if (mem.length > avant) ecrire("ia_memoire", mem);
+  const appris = mem.length > avant ? ` ${mem.length - avant} parties de chants apprises : rouvrez vos PDF pour en profiter.` : "";
+  if (!pros.length) return info(appris.trim() || "Rien de nouveau à apprendre dans ce fichier.");
   if (!pros.some(M.estModele)) return info("Aucun de ces fichiers ne peut servir de modèle (il faut un chant ProPresenter avec du texte).", true);
   etat.modeles = pros.map((p) => btoa(p));
   ecrire("modeles", etat.modeles);
   afficherModele();
-  info("Modèle enregistré : vos chants auront la même mise en forme.");
+  info("Modèle enregistré : vos chants auront la même mise en forme." + appris);
 }
 
 function fabriquer(texte, titre) {
@@ -431,7 +442,8 @@ addEventListener("drop", (e) => {
   e.preventDefault(); document.body.classList.remove("depot");
   if (!moi) return;
   const f = [...e.dataTransfer.files];
-  if (f.some((x) => /\.probundle$/i.test(x.name))) choisirModeles(f.filter((x) => /\.probundle$/i.test(x.name)));
+  const modeles = f.filter((x) => /\.(probundle|json)$/i.test(x.name));
+  if (modeles.length) choisirModeles(modeles);
   if (!$("page-convertir").hidden && f[0]) return choisirConversion(f[0]);
   ouvrir(f);
 });
