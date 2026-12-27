@@ -1,7 +1,7 @@
 ﻿// Interface de « Présentations » (web). Le travail se fait dans ce navigateur : aucun envoi.
-import * as M from "./moteur.js?v=1.10";
+import * as M from "./moteur.js?v=1.11";
 
-const VERSION = "Version web 1.10";
+const VERSION = "Version web 1.11";
 const CREDITS = "© 2026 David Akpan · Tous droits réservés";
 const EMPREINTE_CREDITS = "f9916e8047e13f54f09c2c792f1b73393b6ae708cb8035b679de0d9ae00b5f80";
 const PDFJS = "https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/";
@@ -291,14 +291,22 @@ function extraireTitre(lignes) { // retire et renvoie les premières lignes écr
 
 async function lignesPage(page) { // lignes du texte, '' quand l'écart vertical trahit une ligne vide
   const contenu = await page.getTextContent();
-  const morceaux = contenu.items.filter((it) => it.str !== undefined).map((it) => ({ t: it.str, x: it.transform[4], y: it.transform[5], h: Math.hypot(it.transform[2], it.transform[3]), police: it.fontName }));
+  const morceaux = contenu.items.filter((it) => it.str).map((it) => ({ t: it.str, x: it.transform[4], y: it.transform[5], l: it.width, h: Math.hypot(it.transform[2], it.transform[3]), police: it.fontName }));
   morceaux.sort((a, b) => b.y - a.y || a.x - b.x);
-  const lignes = [];
+  const groupes = [];
   for (const m of morceaux) {
-    const der = lignes.at(-1);
-    if (der && Math.abs(der.y - m.y) < 2) der.t += (der.t.endsWith(" ") || m.t.startsWith(" ") ? "" : " ") + m.t;
-    else if (m.t.trim()) lignes.push({ ...m });
+    const der = groupes.at(-1);
+    if (der && Math.abs(der[0].y - m.y) < 2) der.push(m); else groupes.push([m]);
   }
+  const lignes = groupes.map((g) => {
+    g.sort((a, b) => a.x - b.x);
+    let t = "", fin = null;
+    for (const m of g) { // espace seulement s'il y a un vrai blanc : une apostrophe dans une autre police est un morceau à part
+      if (fin !== null && m.x - fin > m.h * 0.15) t += " ";
+      t += m.t; fin = m.x + m.l;
+    }
+    return { ...(g.find((m) => m.t.trim()) || g[0]), t };
+  });
   const pleines = lignes.map((l) => ({ ...l, t: l.t.replace(/\s+/g, " ").trim() })).filter((l) => l.t);
   if (pleines.length > 1 && /^[-–\s]*\d{1,3}[-–\s]*$/.test(pleines.at(-1).t)) pleines.pop(); // numéro de page
   const titre = page.pageNumber === 1 ? extraireTitre(pleines) : "";
@@ -347,7 +355,7 @@ async function ouvrir(fichiers) {
 }
 
 function ajouterChant(nom, lignes, texte, ocr = false) {
-  etat.chants.push({ nom, lignes, ocr, texte, origine: M.mots(texte).join(" ") });
+  etat.chants.push({ nom, lignes, ocr, texte, depart: texte, origine: M.mots(texte).join(" ") });
   $("choix").add(new Option(nom));
   $("choix").selectedIndex = etat.chants.length - 1;
   changerChant();
@@ -364,7 +372,7 @@ function changerChant() {
 }
 
 function redecouper() {
-  for (const c of etat.chants) if (c.lignes && !c.manuel) c.texte = M.structurer(c.lignes, +$("par-diapo").value || 2, memoire());
+  for (const c of etat.chants) if (c.lignes && !c.manuel) c.depart = c.texte = M.structurer(c.lignes, +$("par-diapo").value || 2, memoire());
   if (etat.courant >= 0) $("editeur").value = etat.chants[etat.courant].texte;
   apercu();
 }
@@ -400,13 +408,13 @@ async function choisirModeles(fichiers) {
   info("Modèle enregistré : vos chants auront la même mise en forme." + appris);
 }
 
-function fabriquer(texte, titre, manuel) {
+function fabriquer(texte, titre, manuel, corrige) { // corrige : étiquettes revues par l'utilisateur, donc bonnes à apprendre
   texte = etiquete(texte);
   const pros = etat.modeles.map(deB64), modele = pros.find(M.estModele);
   if (!modele) throw new Error("Choisissez d'abord votre modèle ProPresenter (bouton en haut à droite) : un de vos chants .probundle.");
   const sections = sectionsDe(texte, manuel).map(([e, d]) => [e || "Verse 1", d]);
   const blob = M.ecrireBundle(titre, M.creerPro(modele, titre, sections, M.couleursGroupes(pros)));
-  ecrire("ia_memoire", M.apprendre(memoire(), M.lireStructure(texte).map(([e, d]) => [e, d.join("\n")])));
+  if (corrige) ecrire("ia_memoire", M.apprendre(memoire(), M.lireStructure(texte).map(([e, d]) => [e, d.join("\n")])));
   return blob;
 }
 
@@ -430,7 +438,7 @@ function exporter() {
       && !confirm("Le texte ne contient plus exactement les mêmes mots que le PDF (corrections, ajouts ou suppressions). Exporter quand même ?")) return;
   try {
     const titre = c ? c.nom : "Chant";
-    telecharger(fabriquer(texte, titre, c?.manuel), `${titre}.probundle`);
+    telecharger(fabriquer(texte, titre, c?.manuel, c && texte !== c.depart), `${titre}.probundle`);
     noter(titre, `${titre}.probundle`, "chant → ProPresenter");
     info(`« ${titre}.probundle » téléchargé. Double-cliquez dessus sur le Mac : ProPresenter l'importe.`);
   } catch (e) { info(e.message, true); }
@@ -441,7 +449,7 @@ async function exporterTous() {
   apercu();
   let faits = 0; const erreurs = [];
   for (const c of etat.chants) {
-    try { telecharger(fabriquer(c.texte, c.nom, c.manuel), `${c.nom}.probundle`); noter(c.nom, `${c.nom}.probundle`, "chant → ProPresenter"); faits++; await new Promise((r) => setTimeout(r, 400)); }
+    try { telecharger(fabriquer(c.texte, c.nom, c.manuel, c.texte !== c.depart), `${c.nom}.probundle`); noter(c.nom, `${c.nom}.probundle`, "chant → ProPresenter"); faits++; await new Promise((r) => setTimeout(r, 400)); }
     catch (e) { erreurs.push(`${c.nom} : ${e.message}`); }
   }
   info(`${faits} chant(s) téléchargé(s).` + (erreurs.length ? " Échecs : " + erreurs.join(" ; ") : ""), !!erreurs.length);

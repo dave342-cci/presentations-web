@@ -303,6 +303,10 @@ export function lireEtiquette(ligne) { // « REFRAIN (x2) », « 2e couplet », 
 
 const CAPITALES = (l) => /\p{Lu}.*\p{Lu}/u.test(l) && !/\p{Ll}/u.test(l);
 
+export const apostrophes = (l) => l // « C ′ est », « m ' appelle » -> « C'est », « m'appelle »
+  .replace(/(?<=\p{L})\s*[′´ʹʼ`]\s*(?=\p{L})/gu, "'")
+  .replace(/(?<![\p{L}'’])(qu|jusqu|lorsqu|puisqu|quoiqu|[cdjlmnst])\s*(['’])\s+(?=\p{L})|(?<![\p{L}'’])(qu|jusqu|lorsqu|puisqu|quoiqu|[cdjlmnst])\s+(['’])(?=\p{L})/giu, (_, a, b, x, y) => (a || x) + (b || y));
+
 export function separerTitre(lignes) { // « MON CHANT » en capitales collé aux paroles : une ligne vide l'en sépare
   const debut = lignes.findIndex(Boolean);
   let fin = debut;
@@ -312,7 +316,7 @@ export function separerTitre(lignes) { // « MON CHANT » en capitales collé au
 }
 
 export function structurer(lignes, parDiapo = 2, memoire = []) {
-  lignes = separerTitre(lignes);
+  lignes = separerTitre(lignes.map(apostrophes));
   const blocs = []; let courant = null;
   const nouveau = (e) => { courant = [e, []]; blocs.push(courant); };
   const lues = lignes.map(lireEtiquette), aDesEtiquettes = lues.some(Boolean);
@@ -406,7 +410,9 @@ export function etiqueter(blocs, memoire = []) {
     for (const m of memoire) { const r = ressemblance(blocs[f], m.texte); if (r > meilleur[0]) meilleur = [r, m.sorte]; }
     if (meilleur[0] >= RECONNU) connu[f] = meilleur[1];
   }
-  const toutes = fams.filter((f) => occ[f] > 1).sort((x, y) => occ[y] - occ[x] || blocs[y].length - blocs[x].length || x - y);
+  const titre = n > 0 && !blocs[0].trim().includes("\n") && occ[famille[0]] === 1;
+  const ouverture = famille[titre ? 1 : 0]; // à égalité, la partie qui ouvre le chant est un couplet, pas le refrain
+  const toutes = fams.filter((f) => occ[f] > 1).sort((x, y) => occ[y] - occ[x] || (x === ouverture) - (y === ouverture) || blocs[y].length - blocs[x].length || x - y);
   if (toutes.length && (toutes.length === 1 || occ[toutes[0]] > occ[toutes[1]] || !Object.values(connu).includes("Refrain")))
     connu[toutes[0]] = "Refrain"; // la partie la plus chantée de CE chant
   const refrains = [...Array(n).keys()].filter((i) => connu[famille[i]] === "Refrain");
@@ -414,14 +420,14 @@ export function etiqueter(blocs, memoire = []) {
   for (const f of toutes) {
     if (connu[f] === "Refrain") continue;
     const places = [...Array(n).keys()].filter((i) => famille[i] === f);
-    if (refrains.length && places[0] < refrains[0] + 2 && places.every((i) => refrains.includes(i - 1) || refrains.includes(i + 1))) connu[f] = "Refrain";
+    if (f !== ouverture && refrains.length && places[0] < refrains[0] + 2 && places.every((i) => refrains.includes(i - 1) || refrains.includes(i + 1))) connu[f] = "Refrain";
     else if (!pontPris && refrains.length > 1 && places[0] > refrains[1]) { connu[f] = "Pont"; pontPris = true; }
     else connu[f] = "Couplet";
   }
   const sortie = [], numeros = {}; let num = 0;
   blocs.forEach((b, i) => {
     let s = connu[famille[i]];
-    if (i === 0 && b.trim().split("\n").length === 1 && occ[famille[i]] === 1) s = "Titre";
+    if (i === 0 && titre) s = "Titre";
     if (!s || s === "Couplet") { if (!(famille[i] in numeros)) numeros[famille[i]] = ++num; s = `Couplet ${numeros[famille[i]]}`; }
     sortie.push(s);
   });
@@ -466,10 +472,12 @@ export function changerNom(diapos, i, nom, toute) { // toute la partie, ou cette
 }
 
 export function apprendre(memoire, sections) { // corrections de David -> mémoire (dans ce navigateur seulement)
-  const connus = new Set(memoire.map((m) => m.texte));
+  const connus = new Map(memoire.map((m) => [m.texte, m]));
   for (const [etiq, texte] of sections) {
     const s = sorte(etiq), n = normaliser(texte);
-    if (s && s !== "Titre" && n && !connus.has(n)) { memoire.push({ texte: n, sorte: s }); connus.add(n); }
+    if (!s || s === "Titre" || !n) continue;
+    if (connus.has(n)) connus.get(n).sorte = s; // la dernière correction l'emporte
+    else { const m = { texte: n, sorte: s }; memoire.push(m); connus.set(n, m); }
   }
   return memoire;
 }
