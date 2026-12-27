@@ -1,7 +1,7 @@
 ﻿// Interface de « Présentations » (web). Le travail se fait dans ce navigateur : aucun envoi.
-import * as M from "./moteur.js?v=1.13";
+import * as M from "./moteur.js?v=1.14";
 
-const VERSION = "Version web 1.13";
+const VERSION = "Version web 1.14";
 const CREDITS = "© 2026 David Akpan · Tous droits réservés";
 const EMPREINTE_CREDITS = "f9916e8047e13f54f09c2c792f1b73393b6ae708cb8035b679de0d9ae00b5f80";
 const PDFJS = "https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/";
@@ -143,10 +143,15 @@ function completerEditeur() { // après un collage ou en quittant la case : écr
   if (t !== $("editeur").value) { $("editeur").value = t; apercu(); }
 }
 
-// Sections affichées et exportées. Chant modifié diapo par diapo (manuel) : une ligne vide = une diapo, sans découpage automatique.
+const couperSiTrop = (t) => lignesEcran(t) > 3 ? M.diaposFinales(`[Couplet 1]\n${t}`, mesure)[0]?.[1] ?? [t] : [t];
+
+// Sections affichées et exportées. Chant modifié diapo par diapo (manuel) : ses diapos restent telles quelles, sauf celles de plus de 3 lignes.
 function sectionsDe(texte, manuel) {
   if (!manuel) return M.diaposFinales(etiquete(texte), mesure, { majuscules: $("maj").checked });
-  return M.lireStructure(etiquete(texte)).map(([e, ds]) => [e, $("maj").checked ? ds.map(M.majuscule) : ds]);
+  return M.lireStructure(etiquete(texte)).map(([e, ds]) => {
+    const d = ds.flatMap(couperSiTrop);
+    return [e, $("maj").checked ? d.map(M.majuscule) : d];
+  });
 }
 
 function coller(ev) {
@@ -196,12 +201,12 @@ function apercu() {
   }
   $("apercu").replaceChildren(frag);
   viderSelection();
-  if (trop) info(`${trop} diapo(s) dépassent 3 lignes (encadrées en rouge) : coupez-les avec une ligne vide.`, true);
+  if (trop) info(`${trop} diapo(s) encadrée(s) en rouge : un mot est trop long pour cette taille. Baissez la « Taille ».`, true);
 }
 
 // ---------- modifier une diapo (clic dans l'aperçu) ----------
 let diapos = [], choisie = 0;
-const morceauxDe = (texte) => texte.split(/\n\s*\n/).map((t) => t.split("\n").map((l) => l.trim()).filter(Boolean).join("\n")).filter(Boolean);
+const morceauxDe = (texte) => texte.split(/\n\s*\n/).map((t) => t.split("\n").map((l) => l.trim()).filter(Boolean).join("\n")).filter(Boolean).flatMap(couperSiTrop);
 
 function choixTypes(noms, actuel) { // Titre, Couplet 1… (un de plus que le dernier), Refrain, Pont…
   const couplets = Math.max(0, ...noms.map((x) => +x.match(/^Couplet (\d+)/)?.[1] || 0));
@@ -216,7 +221,7 @@ function lireDiapos() {
 }
 
 function garderDiapos(r) {
-  const c = etat.chants[etat.courant], texte = M.versTexte(r);
+  const c = etat.chants[etat.courant], texte = M.versTexte(r.flatMap((d) => couperSiTrop(d.texte).map((t) => ({ ...d, texte: t }))));
   if (texte === M.versTexte(diapos)) return;
   (c.historique ??= []).push([$("editeur").value, !!c.manuel]);
   c.manuel = true; $("editeur").value = texte;
@@ -290,11 +295,10 @@ function modifierDiapo(i) {
 }
 
 function apercuDiapo() {
-  const morceaux = morceauxDe($("ed-texte").value), trop = morceaux.some((t) => lignesEcran(t) > 3);
+  const morceaux = morceauxDe($("ed-texte").value);
   dessiner($("ed-apercu"), morceaux[0] || "");
-  $("ed-note").textContent = trop ? "Plus de 3 lignes à l'écran : laissez une ligne vide pour couper en deux diapos."
-    : morceaux.length > 1 ? `Sera coupée en ${morceaux.length} diapos.` : "Une ligne vide coupe la diapo en deux.";
-  $("ed-note").classList.toggle("erreur", trop);
+  $("ed-note").textContent = morceaux.length > 1 ? `Sera coupée en ${morceaux.length} diapos.` : "Trop long ? Le site coupe tout seul. Une ligne vide coupe où vous voulez.";
+  $("ed-note").classList.remove("erreur");
 }
 
 function appliquerDiapo(action) { // le type et le texte de la fenêtre sont toujours enregistrés avec l'action
