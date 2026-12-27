@@ -284,7 +284,7 @@ function rtfVersTexte(rtf) {
 // ---------- chants : lignes du PDF -> texte de travail ----------
 const NOMS = { couplet: "Couplet", strophe: "Couplet", verset: "Couplet", verse: "Couplet", refrain: "Refrain", chorus: "Refrain", choeur: "Refrain",
   pont: "Pont", bridge: "Pont", intro: "Intro", introduction: "Intro", fin: "Fin", final: "Fin", outro: "Fin", coda: "Coda" };
-const TITRE_PARTIE = /^[\s[(*_–—•-]*(?:(\d+)\s*(?:ère|er|ème|eme|e)\s+)?(couplet|strophe|verset|verse|refrain|chorus|ch(?:œ|oe)ur|pont|bridge|introduction|intro|final|fin|outro|coda)s?(?![\p{L}\p{N}'’])\s*(?:n\s*[°o]\s*)?(\d+(?!\d|\s*(?:x|×|fois)))?(.*)$/iu;
+const TITRE_PARTIE = /^[\s[(*_–—•-]*(?:(\d+)\s*(?:ère|er|ème|eme|e)\s+)?(couplet|strophe|verset|verse|refrain|chorus|ch(?:œ|oe)ur|pont|bridge|introduction|intro|final|fin|outro|coda)s?(?=[x×]\s*\d|[^\p{L}'’]|$)\s*(?:n\s*[°o]\s*)?(\d+(?!\d|\s*(?:x|×|fois)))?(.*)$/iu;
 const SANS_PAROLES = /^[\s\])*_.:–—-]*(?:[([]?\s*(?:[x×]\s*\d+|\d+\s*(?:[x×]|fois)|bis|ter)\s*[)\]]?[\s\])*_.:–—-]*)?$/i;
 const NUMERO = /^\s*(\d+)\s*[.)]\s+(.*)$/;
 const REFRAIN = /^\s*(?:R\s*[/:]|Réf?\s*[.:/])\s*(.*)$/;
@@ -436,6 +436,22 @@ export function avecEtiquettes(texte, parDiapo = 2, memoire = []) { // texte col
       return e && !e.reste && ["Couplet", "Refrain", "Pont"].includes(sorte(e.nom)) ? `\n[${e.nom}]` : l;
     }).join("\n");
   return structurer(texte.split(/\r?\n/).map((l) => l.trim()), parDiapo, memoire);
+}
+
+// ---------- modification diapo par diapo : [{ nom, partie, texte }], « partie » = groupe ProPresenter ----------
+export const aplatir = (sections) => sections.flatMap(([nom, ds], partie) => ds.map((texte) => ({ nom: nom || "Couplet 1", partie, texte })));
+
+export const versTexte = (diapos) => diapos.map((d, i) => (i && diapos[i - 1].partie === d.partie ? "" : `[${d.nom}]\n`) + d.texte).join("\n\n") + "\n";
+
+export function changerNom(diapos, i, nom, toute) { // toute la partie, ou cette diapo seule (la partie est alors coupée autour d'elle)
+  const { partie } = diapos[i], neuve = Math.max(...diapos.map((d) => d.partie)) + 1;
+  if (diapos[i].nom === nom) return diapos;
+  let debut = i, fin = i;
+  if (toute) { while (diapos[debut - 1]?.partie === partie) debut--; while (diapos[fin + 1]?.partie === partie) fin++; }
+  const r = diapos.map((d, k) => k >= debut && k <= fin ? { ...d, nom, partie: neuve } : k > fin && d.partie === partie ? { ...d, partie: neuve + 1 } : d);
+  if (r[debut - 1]?.nom === nom) for (let k = debut; k <= fin; k++) r[k].partie = r[debut - 1].partie; // même type à côté : un seul groupe
+  if (r[fin + 1]?.nom === nom) { const p = r[fin + 1].partie; for (let k = fin + 1; r[k]?.partie === p; k++) r[k] = { ...r[k], partie: r[fin].partie }; }
+  return r;
 }
 
 export function apprendre(memoire, sections) { // corrections de David -> mémoire (dans ce navigateur seulement)

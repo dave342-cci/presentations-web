@@ -7,7 +7,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Présentations — atelier de préparation</title>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='22' fill='%230a84ff'/><text x='50' y='68' font-size='56' text-anchor='middle' fill='white'>♪</text></svg>">
-<link rel="stylesheet" href="style.css?v=1.7">
+<link rel="stylesheet" href="style.css?v=1.8">
 </head>
 <body>
 <div id="appli">
@@ -38,6 +38,8 @@
       <label>Lignes par diapo <input id="par-diapo" type="number" min="1" max="3" value="2"></label>
       <label>Taille <input id="taille" type="number" min="20" max="300" value="140"> pt</label>
       <label><input id="maj" type="checkbox"> Majuscule en début de ligne</label>
+      <span class="espace"></span>
+      <button id="defaire" disabled title="Annuler la dernière modification de diapo">↶ Annuler</button>
     </div>
     <p id="info" class="info">① Glissez ici un ou plusieurs PDF de chants (ou « Ouvrir des PDF… »). Corrigez le texte à gauche :
       [Étiquette] = groupe, ligne vide = nouvelle diapo. ② « Créer le fichier ProPresenter » télécharge le .probundle.
@@ -79,8 +81,27 @@
     <table><thead><tr><th>Date</th><th>Par</th><th>Problème</th></tr></thead><tbody id="pb-liste"></tbody></table>
   </section>
 </div>
+<dialog id="ed" aria-labelledby="ed-titre">
+  <div class="ed-tete"><h2 id="ed-titre">Diapo</h2><button data-action="fermer" aria-label="Fermer sans enregistrer">✕</button></div>
+  <canvas id="ed-apercu"></canvas>
+  <div class="barre">
+    <label>Type <select id="ed-nom"></select></label>
+    <label id="ed-toute-ligne"><input id="ed-toute" type="checkbox"> Changer toute la partie (<span id="ed-toute-nb"></span> diapos)</label>
+  </div>
+  <textarea id="ed-texte" rows="4" aria-label="Texte de la diapo" spellcheck="true" lang="fr"></textarea>
+  <p id="ed-note" class="info"></p>
+  <div class="barre">
+    <button data-action="monter" id="ed-monter">↑ Avant</button>
+    <button data-action="descendre" id="ed-descendre">↓ Après</button>
+    <button data-action="dupliquer">Dupliquer</button>
+    <button data-action="fusionner" id="ed-fusionner">Fusionner avec la suivante</button>
+    <button data-action="supprimer" id="ed-supprimer">Supprimer</button>
+    <span class="espace"></span>
+    <button data-action="enregistrer" class="primaire">Enregistrer</button>
+  </div>
+</dialog>
 <div id="qui" hidden><div><h2>Vous êtes qui ?</h2><div class="profils" id="profils"></div></div></div>
 <div id="attente" hidden><div><div class="roue"></div><p id="attente-texte">Lecture…</p></div></div>
-<script type="module" src="app.js?v=1.7"></script>
+<script type="module" src="app.js?v=1.8"></script>
 </body>
 </html>

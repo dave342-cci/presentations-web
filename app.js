@@ -1,7 +1,7 @@
 ﻿// Interface de « Présentations » (web). Le travail se fait dans ce navigateur : aucun envoi.
-import * as M from "./moteur.js?v=1.7";
+import * as M from "./moteur.js?v=1.8";
 
-const VERSION = "Version web 1.7";
+const VERSION = "Version web 1.8";
 const CREDITS = "© 2026 David Akpan · Tous droits réservés";
 const EMPREINTE_CREDITS = "f9916e8047e13f54f09c2c792f1b73393b6ae708cb8035b679de0d9ae00b5f80";
 const PDFJS = "https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/";
@@ -143,15 +143,26 @@ function completerEditeur() { // après un collage ou en quittant la case : écr
   if (t !== $("editeur").value) { $("editeur").value = t; apercu(); }
 }
 
+// Sections affichées et exportées. Chant modifié diapo par diapo (manuel) : une ligne vide = une diapo, sans découpage automatique.
+function sectionsDe(texte, manuel) {
+  if (!manuel) return M.diaposFinales(etiquete(texte), mesure, { majuscules: $("maj").checked });
+  return M.lireStructure(etiquete(texte)).map(([e, ds]) => [e, $("maj").checked ? ds.map(M.majuscule) : ds]);
+}
+
 function apercu() {
   if (etat.courant >= 0) etat.chants[etat.courant].texte = $("editeur").value;
   const frag = document.createDocumentFragment();
   let n = 0, trop = 0;
-  for (const [etiq, diapos] of M.diaposFinales(etiquete($("editeur").value), mesure, { majuscules: $("maj").checked })) {
+  $("defaire").disabled = !etat.chants[etat.courant]?.historique?.length;
+  for (const [etiq, diapos] of sectionsDe($("editeur").value, etat.chants[etat.courant]?.manuel)) {
     for (const d of diapos) {
       n++;
       const bloc = document.createElement("div"), p = document.createElement("p"), carre = document.createElement("i"), c = document.createElement("canvas");
-      bloc.className = "diapo";
+      const index = n - 1;
+      bloc.className = "diapo"; bloc.tabIndex = 0; bloc.setAttribute("role", "button"); bloc.title = "Cliquer pour modifier";
+      bloc.setAttribute("aria-label", `Modifier la diapo ${n}, ${etiq || "Diapo"} : ${d.replace(/\n/g, " ")}`);
+      bloc.addEventListener("click", () => modifierDiapo(index));
+      bloc.addEventListener("keydown", (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); modifierDiapo(index); } });
       if (lignesEcran(d) > 3) { bloc.classList.add("trop"); trop++; }
       carre.style.background = COULEURS[M.sorte(etiq)] || "#636366";
       p.append(carre, `${n}. ${etiq || "Diapo"}`);
@@ -162,6 +173,73 @@ function apercu() {
   }
   $("apercu").replaceChildren(frag);
   if (trop) info(`${trop} diapo(s) dépassent 3 lignes (encadrées en rouge) : coupez-les avec une ligne vide.`, true);
+}
+
+// ---------- modifier une diapo (clic dans l'aperçu) ----------
+let diapos = [], choisie = 0;
+const morceauxDe = (texte) => texte.split(/\n\s*\n/).map((t) => t.split("\n").map((l) => l.trim()).filter(Boolean).join("\n")).filter(Boolean);
+
+function modifierDiapo(i) {
+  if (etat.courant < 0) ajouterChant("Chant", null, etiquete($("editeur").value)); // texte collé sans PDF
+  diapos = M.aplatir(sectionsDe($("editeur").value, etat.chants[etat.courant].manuel));
+  choisie = i;
+  const d = diapos[i], couplets = Math.max(0, ...diapos.map((x) => +x.nom.match(/^Couplet (\d+)/)?.[1] || 0));
+  const noms = ["Titre", ...Array.from({ length: couplets + 1 }, (_, k) => `Couplet ${k + 1}`), "Refrain", "Pont", "Intro", "Fin"];
+  if (!noms.includes(d.nom)) noms.unshift(d.nom);
+  $("ed-nom").replaceChildren(...noms.map((x) => new Option(x, x, false, x === d.nom)));
+  const taillePartie = diapos.filter((x) => x.partie === d.partie).length;
+  $("ed-toute").checked = true; $("ed-toute-ligne").hidden = taillePartie < 2;
+  $("ed-toute-nb").textContent = taillePartie;
+  $("ed-titre").textContent = `Diapo ${i + 1} sur ${diapos.length}`;
+  $("ed-texte").value = d.texte;
+  $("ed-monter").disabled = i === 0; $("ed-descendre").disabled = $("ed-fusionner").disabled = i === diapos.length - 1;
+  $("ed-supprimer").disabled = diapos.length === 1;
+  apercuDiapo();
+  if (!$("ed").open) $("ed").showModal();
+}
+
+function apercuDiapo() {
+  const morceaux = morceauxDe($("ed-texte").value), trop = morceaux.some((t) => lignesEcran(t) > 3);
+  dessiner($("ed-apercu"), morceaux[0] || "");
+  $("ed-note").textContent = trop ? "Plus de 3 lignes à l'écran : laissez une ligne vide pour couper en deux diapos."
+    : morceaux.length > 1 ? `Sera coupée en ${morceaux.length} diapos.` : "Une ligne vide coupe la diapo en deux.";
+  $("ed-note").classList.toggle("erreur", trop);
+}
+
+function appliquerDiapo(action) { // le type et le texte de la fenêtre sont toujours enregistrés avec l'action
+  const c = etat.chants[etat.courant], textes = morceauxDe($("ed-texte").value);
+  if (!textes.length && action !== "supprimer") { $("ed-note").textContent = "Le texte est vide : utilisez « Supprimer » pour enlever la diapo."; $("ed-note").classList.add("erreur"); return; }
+  let r = M.changerNom(diapos, choisie, $("ed-nom").value, !$("ed-toute-ligne").hidden && $("ed-toute").checked);
+  const d = r[choisie], neuves = textes.map((texte) => ({ ...d, texte }));
+  r = r.slice();
+  let suite = null;
+  if (action === "supprimer") r.splice(choisie, 1);
+  else if (action === "dupliquer") { r.splice(choisie, 1, ...neuves, ...neuves); suite = choisie + neuves.length; }
+  else if (action === "fusionner") r.splice(choisie, 2, ...neuves.slice(0, -1), { ...d, texte: `${neuves.at(-1).texte}\n${r[choisie + 1].texte}` }), suite = choisie;
+  else r.splice(choisie, 1, ...neuves);
+  if (action === "monter" || action === "descendre") {
+    const vers = choisie + (action === "monter" ? -1 : 1);
+    if (action === "monter") r.splice(vers, 0, ...r.splice(choisie, neuves.length));
+    else r.splice(choisie, 0, ...r.splice(choisie + neuves.length, 1));
+    suite = vers;
+  }
+  const texte = M.versTexte(r);
+  if (texte !== M.versTexte(diapos)) {
+    (c.historique ??= []).push([$("editeur").value, !!c.manuel]);
+    c.manuel = true; $("editeur").value = texte;
+    info("Diapo modifiée. « ↶ Annuler » revient en arrière.");
+    apercu();
+  }
+  if (suite === null) { $("ed").close(); $("apercu").children[Math.min(choisie, r.length - 1)]?.focus(); }
+  else modifierDiapo(suite);
+}
+
+function defaire() {
+  const c = etat.chants[etat.courant], avant = c?.historique?.pop();
+  if (!avant) return;
+  [$("editeur").value, c.manuel] = avant;
+  info("Dernière modification annulée.");
+  apercu();
 }
 
 function info(texte, erreur = false, id = "info") { $(id).textContent = texte; $(id).classList.toggle("erreur", erreur); }
@@ -252,7 +330,7 @@ function changerChant() {
 }
 
 function redecouper() {
-  for (const c of etat.chants) if (c.lignes) c.texte = M.structurer(c.lignes, +$("par-diapo").value || 2, memoire());
+  for (const c of etat.chants) if (c.lignes && !c.manuel) c.texte = M.structurer(c.lignes, +$("par-diapo").value || 2, memoire());
   if (etat.courant >= 0) $("editeur").value = etat.chants[etat.courant].texte;
   apercu();
 }
@@ -288,11 +366,11 @@ async function choisirModeles(fichiers) {
   info("Modèle enregistré : vos chants auront la même mise en forme." + appris);
 }
 
-function fabriquer(texte, titre) {
+function fabriquer(texte, titre, manuel) {
   texte = etiquete(texte);
   const pros = etat.modeles.map(deB64), modele = pros.find(M.estModele);
   if (!modele) throw new Error("Choisissez d'abord votre modèle ProPresenter (bouton en haut à droite) : un de vos chants .probundle.");
-  const sections = M.diaposFinales(texte, mesure, { majuscules: $("maj").checked }).map(([e, d]) => [e || "Verse 1", d]);
+  const sections = sectionsDe(texte, manuel).map(([e, d]) => [e || "Verse 1", d]);
   const blob = M.ecrireBundle(titre, M.creerPro(modele, titre, sections, M.couleursGroupes(pros)));
   ecrire("ia_memoire", M.apprendre(memoire(), M.lireStructure(texte).map(([e, d]) => [e, d.join("\n")])));
   return blob;
@@ -318,7 +396,7 @@ function exporter() {
       && !confirm("Le texte ne contient plus exactement les mêmes mots que le PDF (corrections, ajouts ou suppressions). Exporter quand même ?")) return;
   try {
     const titre = c ? c.nom : "Chant";
-    telecharger(fabriquer(texte, titre), `${titre}.probundle`);
+    telecharger(fabriquer(texte, titre, c?.manuel), `${titre}.probundle`);
     noter(titre, `${titre}.probundle`, "chant → ProPresenter");
     info(`« ${titre}.probundle » téléchargé. Double-cliquez dessus sur le Mac : ProPresenter l'importe.`);
   } catch (e) { info(e.message, true); }
@@ -329,7 +407,7 @@ async function exporterTous() {
   apercu();
   let faits = 0; const erreurs = [];
   for (const c of etat.chants) {
-    try { telecharger(fabriquer(c.texte, c.nom), `${c.nom}.probundle`); noter(c.nom, `${c.nom}.probundle`, "chant → ProPresenter"); faits++; await new Promise((r) => setTimeout(r, 400)); }
+    try { telecharger(fabriquer(c.texte, c.nom, c.manuel), `${c.nom}.probundle`); noter(c.nom, `${c.nom}.probundle`, "chant → ProPresenter"); faits++; await new Promise((r) => setTimeout(r, 400)); }
     catch (e) { erreurs.push(`${c.nom} : ${e.message}`); }
   }
   info(`${faits} chant(s) téléchargé(s).` + (erreurs.length ? " Échecs : " + erreurs.join(" ; ") : ""), !!erreurs.length);
@@ -444,6 +522,10 @@ $("editeur").addEventListener("change", completerEditeur);
 $("par-diapo").addEventListener("change", () => { garder(); redecouper(); });
 $("taille").addEventListener("change", () => { garder(); apercu(); });
 $("maj").addEventListener("change", () => { garder(); apercu(); });
+$("defaire").addEventListener("click", defaire);
+$("ed-texte").addEventListener("input", apercuDiapo);
+$("ed").addEventListener("click", (e) => { if (e.target === $("ed")) $("ed").close(); }); // clic à côté = fermer sans enregistrer
+document.querySelectorAll("#ed [data-action]").forEach((b) => b.addEventListener("click", () => b.dataset.action === "fermer" ? $("ed").close() : appliquerDiapo(b.dataset.action)));
 $("exporter").addEventListener("click", exporter);
 $("exporter-tous").addEventListener("click", exporterTous);
 $("conv-fichier").addEventListener("change", (e) => { choisirConversion(e.target.files[0]); e.target.value = ""; });
