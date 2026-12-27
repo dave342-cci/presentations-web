@@ -1,7 +1,7 @@
 ﻿// Interface de « Présentations » (web). Le travail se fait dans ce navigateur : aucun envoi.
-import * as M from "./moteur.js?v=1.17";
+import * as M from "./moteur.js?v=1.18";
 
-const VERSION = "Version web 1.17";
+const VERSION = "Version web 1.18";
 const CREDITS = "© 2026 David Akpan · Tous droits réservés";
 const EMPREINTE_CREDITS = "f9916e8047e13f54f09c2c792f1b73393b6ae708cb8035b679de0d9ae00b5f80";
 const PDFJS = "https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/";
@@ -24,7 +24,10 @@ const UTILISATEURS = [
 let moi = null;
 const cle = (k) => `${moi.nom}:${k}`;
 const lire = (k, defaut) => JSON.parse(localStorage.getItem(cle(k)) || JSON.stringify(defaut));
-const ecrire = (k, v) => localStorage.setItem(cle(k), JSON.stringify(v));
+const ecrire = (k, v) => {
+  try { localStorage.setItem(cle(k), JSON.stringify(v)); return true; }
+  catch { info("Plus de place dans ce navigateur : ce travail n'est pas gardé. Bibliothèque › « Vider l'historique » en libère.", true); return false; }
+};
 const avatar = (u, classe = "avatar") => `<span class="${classe}" style="background:${u.couleur}"><svg viewBox="0 0 64 64">${LOGOS[u.logo]}</svg></span>`;
 
 const $ = (id) => document.getElementById(id);
@@ -59,17 +62,30 @@ function creerUtilisateur() {
 }
 
 function choisirUtilisateur(u) {
-  moi = u;
   $("qui").hidden = true;
+  if (u === moi) return;
+  if (moi) relever();
+  moi = u; sessionStorage.setItem("profil", u.nom); // recharger la page garde le même utilisateur
   document.body.style.setProperty("--bleu", u.couleur); // couleur de l'utilisateur partout
   document.body.classList.toggle("rose", u.nom === "Céline");
   $("profil").innerHTML = avatar(u, "avatar mini") + `<span>${echapper(u.nom)}<br><small class="doux">Changer</small></span>`;
+  etat.modeles = lire("modeles", []); afficherModele();
   const r = lire("reglages", {});
-  $("par-diapo").value = r.parDiapo || 2; $("taille").value = r.taille || 140; $("maj").checked = !!r.maj;
-  etat.modeles = lire("modeles", []); etat.chants = []; etat.courant = -1;
-  $("choix").replaceChildren(); $("editeur").value = ""; $("apercu").replaceChildren(); viderSelection();
-  afficherModele(); afficherBiblio();
-  info(`Bonjour ${u.nom} ! ① Ouvrez un ou plusieurs chants (PDF ou Word). Tout reste sur cet appareil.`);
+  $("par-diapo").value = r.parDiapo || 2; $("taille").value = r.taille || forme.taille; $("maj").checked = !!r.maj;
+  etat.chants = []; etat.courant = -1;
+  $("choix").replaceChildren(); $("editeur").value = ""; afficherBiblio();
+  const gardes = Object.keys(localStorage).filter((k) => k.startsWith(cle("chant:"))).map((k) => JSON.parse(localStorage.getItem(k))).sort((a, b) => a.id - b.id);
+  gardes.forEach(placer);
+  if (gardes.length) changerChant(); else apercu();
+  info(`Bonjour ${u.nom} ! ` + (gardes.length ? `Vos chants pas encore exportés sont revenus (${gardes.length}) : continuez où vous en étiez.` : "① Ouvrez un ou plusieurs chants (PDF ou Word). Tout reste sur cet appareil."));
+}
+
+// ---------- chants ouverts : gardés sur cet appareil jusqu'à leur export, recharger la page ne perd rien ----------
+// shortcut: le même chant ouvert dans deux onglets = le dernier enregistré gagne ; à revoir si cela arrive vraiment
+const garderChant = (c) => c.exporte ? localStorage.removeItem(cle("chant:" + c.id)) : ecrire("chant:" + c.id, { ...c, historique: undefined });
+function relever() { // ce qui est tapé dans l'éditeur -> le chant ouvert
+  const c = etat.chants[etat.courant], texte = $("editeur").value;
+  if (c && c.texte !== texte) { c.texte = texte; c.exporte = false; garderChant(c); }
 }
 
 // ---------- crédits protégés ----------
@@ -93,61 +109,56 @@ function allerA(page) {
 }
 
 // ---------- mesure et rendu, comme le modèle ProPresenter ----------
+let forme = M.MISE_EN_FORME; // cadre, police et espacements du modèle de l'utilisateur
+const nombre = (id, min, max, defaut) => Math.min(max, Math.max(min, +$(id).value || defaut));
+const parDiapo = () => Math.round(nombre("par-diapo", 1, 3, 2)), taille = () => nombre("taille", 20, 300, forme.taille);
 const toile = document.createElement("canvas").getContext("2d");
-const police = () => `${+$("taille").value || 140}px Helvetica, Arial, sans-serif`;
-const mesure = (t) => { toile.font = police(); return toile.measureText(t).width; };
+const police = () => `${forme.gras ? "bold " : ""}${taille()}px ${forme.polices}`;
+const mesure = (t) => { toile.font = police(); return toile.measureText(t).width + forme.espace * t.length; };
+const pas = () => taille() * 1.117 + forme.interligne; // d'une ligne à la suivante (Helvetica et Arial : 1,117)
+const coupe = () => ({ // limites d'une diapo ; 2 % de marge : la police du Mac n'est pas exactement celle du navigateur
+  largeur: forme.l * 0.98, maxi: Math.min(3, Math.max(2, Math.floor((forme.h + forme.interligne) / pas()))),
+});
 
-function lignesEcran(texte) {
-  let n = 0;
+function lignesEcran(texte, largeur = coupe().largeur) { // retour automatique si trop large, comme ProPresenter
+  const lignes = [];
   for (const ligne of texte.split("\n")) {
-    n++; let cour = "";
+    let cour = "";
     for (const mot of ligne.split(/\s+/).filter(Boolean)) {
       const essai = (cour + " " + mot).trim();
-      if (cour && mesure(essai) > M.LARGEUR_SURE) { n++; cour = mot; } else cour = essai;
-    }
-  }
-  return n;
-}
-
-function dessiner(canvas, texte) {
-  const ctx = canvas.getContext("2d"), taille = +$("taille").value || 140;
-  canvas.width = 480; canvas.height = 270;
-  ctx.scale(0.25, 0.25);
-  ctx.fillStyle = "#000"; ctx.fillRect(0, 0, 1920, 1080);
-  ctx.font = police(); ctx.textAlign = "center"; ctx.textBaseline = "middle";
-  const lignes = [];
-  for (const l of texte.split("\n")) { // retour automatique si trop large, comme ProPresenter
-    let cour = "";
-    for (const mot of l.split(/\s+/).filter(Boolean)) {
-      const essai = (cour + " " + mot).trim();
-      if (cour && ctx.measureText(essai).width > 1837) { lignes.push(cour); cour = mot; } else cour = essai;
+      if (cour && mesure(essai) > largeur) { lignes.push(cour); cour = mot; } else cour = essai;
     }
     lignes.push(cour);
   }
-  const pas = taille * 1.15, y0 = 173 + 747 / 2 - (pas * (lignes.length - 1)) / 2;
-  lignes.forEach((l, i) => {
-    const y = y0 + i * pas;
-    ctx.shadowColor = "rgba(0,0,0,.6)"; ctx.shadowBlur = 20; ctx.shadowOffsetX = 3; ctx.shadowOffsetY = 3;
-    ctx.lineWidth = 5; ctx.strokeStyle = "#000"; ctx.strokeText(l, 960, y);
-    ctx.shadowColor = "transparent"; ctx.fillStyle = "#fff"; ctx.fillText(l, 960, y);
-  });
+  return lignes;
+}
+
+function dessiner(canvas, texte) { // shortcut: aperçu 16:9, à revoir si un modèle a un autre format
+  const ctx = canvas.getContext("2d"), f = forme, lignes = lignesEcran(texte, f.l);
+  canvas.width = 480; canvas.height = 270;
+  ctx.fillRect(0, 0, 480, 270); ctx.scale(480 / f.largeur, 480 / f.largeur);
+  ctx.fillStyle = "#fff"; ctx.font = police(); ctx.letterSpacing = `${f.espace}px`;
+  ctx.textAlign = { c: "center", r: "right" }[f.align] || "left";
+  const x = f.x + f.l * ({ c: 0.5, r: 1 }[f.align] || 0), vide = f.h - lignes.length * pas() + f.interligne; // place libre dans le cadre
+  const y = f.y + taille() * 0.905 + vide * ([0, 0.5, 1][f.vertical] || 0); // texte en haut, au milieu ou en bas du cadre
+  lignes.forEach((l, i) => ctx.fillText(l, x, y + i * pas()));
 }
 
 const COULEURS = { Couplet: "#0a3cff", Refrain: "#ff2d2d", "Pré-refrain": "#ff8c00", Pont: "#f5f5f5", Titre: "#8e8e93" };
 let attenteApercu = 0;
 function apercuPlusTard() { clearTimeout(attenteApercu); attenteApercu = setTimeout(apercu, 250); } // pas à chaque touche
 
-const etiquete = (texte) => M.avecEtiquettes(texte, +$("par-diapo").value || 2, memoire());
+const etiquete = (texte) => M.avecEtiquettes(texte, parDiapo(), memoire());
 function completerEditeur() { // après un collage ou en quittant la case : écrit les étiquettes trouvées
   const t = etiquete($("editeur").value);
   if (t !== $("editeur").value) { $("editeur").value = t; apercu(); }
 }
 
-const couperSiTrop = (t) => lignesEcran(t) > 3 ? M.diaposFinales(`[Couplet 1]\n${t}`, mesure)[0]?.[1] ?? [t] : [t];
+const couperSiTrop = (t) => lignesEcran(t).length > coupe().maxi ? M.diaposFinales(`[Couplet 1]\n${t}`, mesure, coupe())[0]?.[1] ?? [t] : [t];
 
-// Sections affichées et exportées. Chant modifié diapo par diapo (manuel) : ses diapos restent telles quelles, sauf celles de plus de 3 lignes.
+// Sections affichées et exportées. Chant modifié diapo par diapo (manuel) : ses diapos restent telles quelles, sauf celles qui dépassent.
 function sectionsDe(texte, manuel) {
-  if (!manuel) return M.diaposFinales(etiquete(texte), mesure, { majuscules: $("maj").checked });
+  if (!manuel) return M.diaposFinales(etiquete(texte), mesure, { ...coupe(), majuscules: $("maj").checked });
   return M.lireStructure(etiquete(texte)).map(([e, ds]) => {
     const d = ds.flatMap(couperSiTrop);
     return [e, $("maj").checked ? d.map(M.majuscule) : d];
@@ -163,20 +174,20 @@ function coller(ev) {
   setTimeout(() => {
     const colle = $("editeur").value.replace(/[\v\u2028\u2029]/g, "\n"); // Word : retours à la ligne « Maj + Entrée »
     if (!colle.trim() || /^\s*\[.+\]\s*$/m.test(colle)) return completerEditeur();
-    const lignes = colle.split(/\r?\n/).map((l) => l.trim()), texte = etiquete(colle); // tout le texte est neuf : un nouveau chant
-    const nom = M.lireStructure(texte)[0][1][0].replace(/\n/g, " ").replace(/[\\/:*?"<>|]/g, "").slice(0, 60).trim() || "Chant";
+    const texte = etiquete(colle); // tout le texte est neuf : un nouveau chant
     $("editeur").value = avant;
-    ajouterChant(nom, lignes, texte);
+    ajouterChant({ nom: titreDe(texte) || nomPropre(M.lireStructure(texte)[0][1][0]) || "Chant", texte, reprises: reprisesDe(colle.split("\n")) });
     info("Texte collé. Si vous avez le PDF ou le Word, ouvrez-le plutôt avec « ① Ouvrir des chants… » : le titre et les parties y sont mieux reconnus.");
   });
 }
 
 function apercu() {
-  if (etat.courant >= 0) etat.chants[etat.courant].texte = $("editeur").value;
-  const frag = document.createDocumentFragment();
+  if (etat.courant < 0 && $("editeur").value.trim()) return ajouterChant({ nom: "Chant", texte: $("editeur").value, depart: null }); // tapé sans fichier
+  relever();
+  const frag = document.createDocumentFragment(), chant = etat.chants[etat.courant];
   let n = 0, trop = 0;
-  $("defaire").disabled = !etat.chants[etat.courant]?.historique?.length;
-  const sections = sectionsDe($("editeur").value, etat.chants[etat.courant]?.manuel), noms = sections.map(([e]) => e);
+  $("defaire").disabled = !chant?.historique?.length; $("renommer").disabled = $("fermer").disabled = !chant;
+  const sections = sectionsDe($("editeur").value, chant?.manuel), noms = sections.map(([e]) => e);
   for (const [etiq, diapos] of sections) {
     for (const d of diapos) {
       n++;
@@ -193,7 +204,8 @@ function apercu() {
       coche.type = "checkbox"; coche.title = "Sélectionner (Maj + clic : jusqu'ici)"; coche.setAttribute("aria-label", `Sélectionner la diapo ${n}`);
       coche.addEventListener("click", (ev) => cocher(index, ev.shiftKey));
       c.addEventListener("keydown", (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); modifierDiapo(index); } });
-      if (lignesEcran(d) > 3) { bloc.classList.add("trop"); trop++; }
+      const lignes = lignesEcran(d);
+      if (lignes.length > coupe().maxi || lignes.some((l) => mesure(l) > forme.l)) { bloc.classList.add("trop"); trop++; }
       carre.style.background = COULEURS[M.sorte(etiq)] || "#636366";
       p.append(coche, carre, `${n}.`, type);
       dessiner(c, d);
@@ -217,10 +229,7 @@ function choixTypes(noms, actuel) { // Titre, Couplet 1… (un de plus que le de
   return tous.map((x) => new Option(x, x, false, x === actuel));
 }
 
-function lireDiapos() {
-  if (etat.courant < 0) ajouterChant("Chant", null, etiquete($("editeur").value)); // texte collé sans PDF
-  diapos = M.aplatir(sectionsDe($("editeur").value, etat.chants[etat.courant].manuel));
-}
+function lireDiapos() { relever(); diapos = M.aplatir(sectionsDe($("editeur").value, etat.chants[etat.courant].manuel)); }
 
 function garderDiapos(r) {
   const c = etat.chants[etat.courant], texte = M.versTexte(r.flatMap((d) => couperSiTrop(d.texte).map((t) => ({ ...d, texte: t }))));
@@ -275,10 +284,18 @@ function supprimerSelection() {
   garderDiapos(diapos.filter((_, i) => !selection.has(i)));
 }
 
+function dupliquerSelection() { // copie placée juste après ; au milieu d'une partie elle y reste, sinon c'est une partie de plus
+  lireDiapos();
+  const i = [...selection].sort((a, b) => a - b), fin = i.at(-1) + 1, neuve = diapos[fin]?.partie === diapos[fin - 1].partie ? 0 : diapos.length;
+  garderDiapos([...diapos.slice(0, fin), ...i.map((k) => ({ ...diapos[k], partie: diapos[k].partie + neuve })), ...diapos.slice(fin)]);
+}
+
 function changerType(i, nom) { // menu au-dessus d'une diapo : elle seule, ou toutes les cochées si elle en fait partie
   changerTypes(selection.has(i) ? selection : [i], nom);
   $("apercu").children[i]?.querySelector("select").focus({ preventScroll: true });
 }
+
+const memeTexte = (a, b) => M.normaliser(a.texte) === M.normaliser(b.texte);
 
 function modifierDiapo(i) {
   lireDiapos();
@@ -288,6 +305,8 @@ function modifierDiapo(i) {
   const taillePartie = diapos.filter((x) => x.partie === d.partie).length;
   $("ed-toute").checked = false; $("ed-toute-ligne").hidden = taillePartie < 2;
   $("ed-toute-nb").textContent = taillePartie;
+  const autres = diapos.filter((x) => memeTexte(x, d)).length - 1;
+  $("ed-memes").checked = false; $("ed-memes-ligne").hidden = !autres; $("ed-memes-nb").textContent = autres;
   $("ed-titre").textContent = `Diapo ${i + 1} sur ${diapos.length}`;
   $("ed-texte").value = d.texte;
   $("ed-monter").disabled = i === 0; $("ed-descendre").disabled = $("ed-fusionner").disabled = i === diapos.length - 1;
@@ -307,6 +326,14 @@ function appliquerDiapo(action) { // le type et le texte de la fenêtre sont tou
   const textes = morceauxDe($("ed-texte").value);
   if (!textes.length && action !== "supprimer") { $("ed-note").textContent = "Le texte est vide : utilisez « Supprimer » pour enlever la diapo."; $("ed-note").classList.add("erreur"); return; }
   let r = M.changerNom(diapos, choisie, $("ed-nom").value, !$("ed-toute-ligne").hidden && $("ed-toute").checked);
+  if (!$("ed-memes-ligne").hidden && $("ed-memes").checked && action !== "supprimer") { // la même correction partout où ce texte est chanté
+    const cible = diapos[choisie], place = choisie;
+    r = r.flatMap((x, k) => {
+      if (k === place || !memeTexte(diapos[k], cible)) return [x];
+      if (k < place) choisie += textes.length - 1;
+      return textes.map((texte) => ({ ...x, texte }));
+    });
+  }
   const d = r[choisie], neuves = textes.map((texte) => ({ ...d, texte }));
   r = r.slice();
   let suite = null;
@@ -357,7 +384,7 @@ function extraireTitre(lignes) { // retire et renvoie les premières lignes écr
   return lignes.splice(0, n).map((l) => l.t).join(" ");
 }
 
-async function lignesPage(page) { // lignes du texte, '' quand l'écart vertical trahit une ligne vide
+async function lignesPage(page) {
   const contenu = await page.getTextContent();
   const morceaux = contenu.items.filter((it) => it.str).map((it) => ({ t: it.str, x: it.transform[4], y: it.transform[5], l: it.width, h: Math.hypot(it.transform[2], it.transform[3]), police: it.fontName }));
   morceaux.sort((a, b) => b.y - a.y || a.x - b.x);
@@ -375,6 +402,10 @@ async function lignesPage(page) { // lignes du texte, '' quand l'écart vertical
     }
     return { ...(g.find((m) => m.t.trim()) || g[0]), t };
   });
+  return enLignes(lignes, page);
+}
+
+function enLignes(lignes, page) { // [{ t, y, h, police }] de haut en bas -> textes, '' quand l'écart vertical trahit une ligne vide
   const pleines = lignes.map((l) => ({ ...l, t: l.t.replace(/\s+/g, " ").trim() })).filter((l) => l.t);
   if (pleines.length > 1 && /^[-–\s]*\d{1,3}[-–\s]*$/.test(pleines.at(-1).t)) pleines.pop(); // numéro de page
   const titre = page.pageNumber === 1 ? extraireTitre(pleines) : "";
@@ -382,7 +413,7 @@ async function lignesPage(page) { // lignes du texte, '' quand l'écart vertical
   // interligne normal = quart inférieur : avec des strophes de 2 lignes, la moitié des écarts sont des lignes vides
   const normal = [...pas].sort((a, b) => a - b)[Math.floor(pas.length / 4)] || 0;
   const sortie = titre ? [titre, ""] : [];
-  pleines.forEach((l, i) => { if (i && normal && pas[i - 1] > normal * 1.4) sortie.push(""); sortie.push(l.t); });
+  pleines.forEach((l, i) => { if (i && normal && Math.abs(pas[i - 1]) > normal * 1.4) sortie.push(""); sortie.push(l.t); });
   return sortie;
 }
 
@@ -392,7 +423,7 @@ async function ocrPage(page) { // PDF scanné : lecture de l'image (plus lent)
   c.width = vue.width; c.height = vue.height;
   await page.render({ canvasContext: c.getContext("2d"), viewport: vue }).promise;
   const { data } = await window.Tesseract.recognize(c, "fra");
-  return data.text.split("\n").map((l) => l.trim());
+  return enLignes(data.lines.map((l) => ({ t: l.text, y: -l.baseline.y0, h: l.rowAttributes?.row_height || 0, police: "" })), page);
 }
 
 async function lirePdf(fichier) {
@@ -416,39 +447,86 @@ async function ouvrir(fichiers) {
     attente(`Lecture de « ${f.name} » (${i + 1}/${fichiers.length})…\nUn PDF scanné peut prendre quelques secondes.`);
     try {
       const { lignes, ocr } = /\.docx$/i.test(f.name) ? { lignes: await M.lireDocx(new Uint8Array(await f.arrayBuffer())), ocr: false } : await lirePdf(f);
-      ajouterChant(f.name.replace(CHANT, ""), lignes, M.structurer(lignes, +$("par-diapo").value || 2, memoire()), ocr);
+      const texte = M.structurer(lignes, parDiapo(), memoire());
+      const deja = etat.chants.findIndex((c) => c.source === f.name && c.texte === c.depart); // rouvert sans avoir été corrigé : le nouveau le remplace
+      if (deja >= 0) retirer(deja);
+      ajouterChant({ nom: titreDe(texte) || f.name.replace(CHANT, ""), source: f.name, ocr, texte, reprises: reprisesDe(lignes) });
     } catch (e) { erreurs.push(`${f.name} : ${e.message}`); }
   }
   attente(null);
   if (erreurs.length) info("Illisible : " + erreurs.join(" ; "), true);
 }
 
-function ajouterChant(nom, lignes, texte, ocr = false) {
-  etat.chants.push({ nom, lignes, ocr, texte, depart: texte, origine: M.mots(texte).join(" ") });
-  $("choix").add(new Option(nom));
-  $("choix").selectedIndex = etat.chants.length - 1;
-  changerChant();
+const nomPropre = (t) => t.replace(/[\\/:*?"<>|\s]+/g, " ").slice(0, 80).trim();
+function titreDe(texte) { const [etiq, d] = M.lireStructure(texte)[0] || []; return etiq === "Titre" ? nomPropre(d.join(" ")) : ""; }
+
+const REPRISE = /(?<!\p{L})[x×]\s*\d|\d\s*[x×](?!\p{L})|(?<!\p{L})bis(?!\p{L})/iu;
+const reprisesDe = (lignes) => lignes.filter((l) => REPRISE.test(l) || (/[x×]\s*\d/i.test(l) && M.lireEtiquette(l))).slice(0, 5).map((l) => `« ${l.trim().slice(0, 40)} »`).join(", ");
+
+// Un chant : nom, source (fichier d'origine), ocr, texte, depart (texte proposé par le site ; null : tapé à la main), manuel, reprises, exporte
+function placer(c) {
+  etat.chants.push(c);
+  $("choix").add(new Option(c.nom)); $("choix").selectedIndex = etat.chants.length - 1;
+}
+function ajouterChant(c) {
+  c = { id: Math.max(Date.now(), (etat.chants.at(-1)?.id || 0) + 1), depart: c.texte, ...c };
+  placer(c); changerChant(); garderChant(c);
 }
 
 function changerChant() {
-  if (etat.courant >= 0 && etat.chants[etat.courant]) etat.chants[etat.courant].texte = $("editeur").value;
+  relever();
   etat.courant = $("choix").selectedIndex;
   const c = etat.chants[etat.courant];
   if (!c) return;
   $("editeur").value = c.texte;
-  info(`« ${c.nom} »${c.ocr ? " (PDF scanné : relisez bien le texte)" : ""} : vérifiez le découpage puis créez le fichier ProPresenter.`);
+  info(`« ${c.nom} »${c.ocr ? " (PDF scanné : relisez bien le texte)" : ""} : vérifiez le découpage puis créez le fichier ProPresenter.`
+    + (c.reprises ? ` À répéter d'après le texte : ${c.reprises} (cochez les diapos, puis « Dupliquer »).` : ""));
   apercu();
 }
 
-function redecouper() {
-  for (const c of etat.chants) if (c.lignes && !c.manuel) c.depart = c.texte = M.structurer(c.lignes, +$("par-diapo").value || 2, memoire());
-  if (etat.courant >= 0) $("editeur").value = etat.chants[etat.courant].texte;
+function renommer() {
+  const c = etat.chants[etat.courant], nom = nomPropre(prompt("Nom du chant dans ProPresenter :", c.nom) || "");
+  if (!nom || nom === c.nom) return;
+  c.nom = nom; c.exporte = false; garderChant(c);
+  $("choix").options[etat.courant].text = nom;
+  info(`Ce chant s'appelle maintenant « ${nom} ».`);
+}
+
+function retirer(i) { // à l'appelant d'afficher un autre chant
+  relever();
+  localStorage.removeItem(cle("chant:" + etat.chants[i].id));
+  etat.chants.splice(i, 1); $("choix").remove(i); etat.courant = -1;
+}
+function fermer() {
+  relever();
+  const i = etat.courant, c = etat.chants[i];
+  if (!c.exporte && c.texte !== c.depart && !confirm(`« ${c.nom} » a des corrections pas encore exportées. Le fermer et les perdre ?`)) return;
+  retirer(i);
+  $("choix").selectedIndex = Math.min(i, etat.chants.length - 1);
+  if (etat.chants.length) return changerChant();
+  $("editeur").value = ""; apercu();
+  info("① Ouvrez un ou plusieurs chants (PDF ou Word).");
+}
+
+function redecouper() { // autre nombre de lignes par diapo : les parties et les corrections restent
+  relever();
+  for (const c of etat.chants) {
+    if (c.manuel) { // diapos réglées à la main : seul le chant affiché est redécoupé, « ↶ Annuler » les rend
+      if (c !== etat.chants[etat.courant]) continue;
+      (c.historique ??= []).push([c.texte, true]); c.manuel = false;
+    }
+    c.texte = M.redecouper(etiquete(c.texte), parDiapo()); c.depart &&= M.redecouper(c.depart, parDiapo());
+    garderChant(c);
+  }
+  $("editeur").value = etat.chants[etat.courant]?.texte ?? "";
   apercu();
 }
 
 // ---------- modèle ProPresenter (gardé dans ce navigateur, par utilisateur) ----------
 const deB64 = (s) => atob(s);
 function afficherModele() {
+  const modele = etat.modeles.map(deB64).find(M.estModele);
+  forme = modele ? M.miseEnForme(modele) : M.MISE_EN_FORME;
   $("etat-modele").textContent = etat.modeles.length ? `Modèle prêt (${etat.modeles.length} fichier${etat.modeles.length > 1 ? "s" : ""})` : "Aucun modèle : choisissez un de vos chants .probundle";
 }
 async function choisirModeles(fichiers) {
@@ -472,19 +550,20 @@ async function choisirModeles(fichiers) {
   if (!pros.length) return info(appris.trim() || "Rien de nouveau à apprendre dans ce fichier.");
   if (!pros.some(M.estModele)) return info("Aucun de ces fichiers ne peut servir de modèle (il faut un chant ProPresenter avec du texte).", true);
   etat.modeles = pros.map((p) => btoa(p));
-  ecrire("modeles", etat.modeles);
+  const garde = ecrire("modeles", etat.modeles);
   afficherModele();
-  info("Modèle enregistré : vos chants auront la même mise en forme." + appris);
+  $("taille").value = forme.taille; garder(); apercu();
+  if (garde) info("Modèle enregistré : vos chants auront la même mise en forme." + appris);
 }
 
-function fabriquer(texte, titre, manuel, corrige) { // corrige : étiquettes revues par l'utilisateur, donc bonnes à apprendre
-  texte = etiquete(texte);
-  const pros = etat.modeles.map(deB64), modele = pros.find(M.estModele);
+function creerFichier(c) { // chant -> .probundle téléchargé et noté dans la bibliothèque ; les étiquettes corrigées sont apprises
+  const pros = etat.modeles.map(deB64), modele = pros.find(M.estModele), texte = etiquete(c.texte);
   if (!modele) throw new Error("Choisissez d'abord votre modèle ProPresenter (bouton en haut à droite) : un de vos chants .probundle.");
-  const sections = sectionsDe(texte, manuel).map(([e, d]) => [e || "Verse 1", d]);
-  const blob = M.ecrireBundle(titre, M.creerPro(modele, titre, sections, M.couleursGroupes(pros)));
-  if (corrige) ecrire("ia_memoire", M.apprendre(memoire(), M.lireStructure(texte).map(([e, d]) => [e, d.join("\n")])));
-  return blob;
+  const sections = sectionsDe(texte, c.manuel).map(([e, d]) => [e || "Verse 1", d]);
+  telecharger(M.ecrireBundle(c.nom, M.creerPro(modele, c.nom, sections, M.couleursGroupes(pros), taille())), `${c.nom}.probundle`);
+  if (c.depart === null ? c.manuel : c.texte !== c.depart) ecrire("ia_memoire", M.apprendre(memoire(), M.lireStructure(texte).map(([e, d]) => [e, d.join("\n")])));
+  c.exporte = true; garderChant(c);
+  noter(c.source || c.nom, `${c.nom}.probundle`, "chant → ProPresenter", { nom: c.nom, source: c.source, texte: c.texte, manuel: c.manuel });
 }
 
 function telecharger(blob, nom) {
@@ -494,31 +573,28 @@ function telecharger(blob, nom) {
   setTimeout(() => URL.revokeObjectURL(a.href), 4000);
 }
 
-function noter(source, cree, conversion) {
-  const b = lire("biblio", []);
-  b.unshift({ date: new Date().toLocaleString("fr-FR"), source, cree, conversion });
-  ecrire("biblio", b.slice(0, 500));
+function noter(source, cree, conversion, chant) { // chant : de quoi le rouvrir, gardé pour les 100 derniers
+  const b = [{ date: new Date().toLocaleString("fr-FR"), source, cree, conversion, chant }, ...lire("biblio", [])].slice(0, 500);
+  ecrire("biblio", b.map((x, i) => (i < 100 ? x : { ...x, chant: undefined })));
 }
 
 function exporter() {
-  const c = etat.chants[etat.courant], texte = $("editeur").value;
-  if (!texte.trim()) return info("Rien à exporter : ouvrez d'abord un chant.", true);
-  if (c?.lignes && M.mots(texte).join(" ") !== c.origine
-      && !confirm("Le texte ne contient plus exactement les mêmes mots que le PDF (corrections, ajouts ou suppressions). Exporter quand même ?")) return;
+  apercu();
+  const c = etat.chants[etat.courant];
+  if (!c?.texte.trim()) return info("Rien à exporter : ouvrez d'abord un chant.", true);
   try {
-    const titre = c ? c.nom : "Chant";
-    telecharger(fabriquer(texte, titre, c?.manuel, c && texte !== c.depart), `${titre}.probundle`);
-    noter(titre, `${titre}.probundle`, "chant → ProPresenter");
-    info(`« ${titre}.probundle » téléchargé. Double-cliquez dessus sur le Mac : ProPresenter l'importe.`);
+    creerFichier(c);
+    const change = c.source && c.depart && M.mots(c.texte).join(" ") !== M.mots(c.depart).join(" ");
+    info(`« ${c.nom}.probundle » téléchargé${change ? " (paroles modifiées par rapport au fichier d'origine)" : ""}. Double-cliquez dessus sur le Mac : ProPresenter l'importe.`);
   } catch (e) { info(e.message, true); }
 }
 
 async function exporterTous() {
-  if (!etat.chants.length) return info("Ouvrez d'abord un ou plusieurs chants (vous pouvez en sélectionner plusieurs d'un coup).", true);
   apercu();
+  if (!etat.chants.length) return info("Ouvrez d'abord un ou plusieurs chants (vous pouvez en sélectionner plusieurs d'un coup).", true);
   let faits = 0; const erreurs = [];
-  for (const c of etat.chants) {
-    try { telecharger(fabriquer(c.texte, c.nom, c.manuel, c.texte !== c.depart), `${c.nom}.probundle`); noter(c.nom, `${c.nom}.probundle`, "chant → ProPresenter"); faits++; await new Promise((r) => setTimeout(r, 400)); }
+  for (const c of [...etat.chants]) {
+    try { creerFichier(c); faits++; await new Promise((r) => setTimeout(r, 400)); }
     catch (e) { erreurs.push(`${c.nom} : ${e.message}`); }
   }
   info(`${faits} chant(s) téléchargé(s).` + (erreurs.length ? " Échecs : " + erreurs.join(" ; ") : ""), !!erreurs.length);
@@ -582,8 +658,8 @@ async function convertir(cible) {
       info("Texte téléchargé. Dans ProPresenter : Fichier › Importer › Fichier.", false, "conv-info");
     } else {
       if (!conv.texte.trim()) throw new Error("Aucun texte dans ce fichier (images ou scan). Un PDF scanné s'ouvre depuis la page Chants.");
-      ajouterChant(base, conv.lignes, conv.lignes ? M.structurer(conv.lignes, +$("par-diapo").value || 2, memoire())
-        : M.etiqueterDiapos(M.lireStructure(conv.texte).map(([, d]) => d.join("\n")), memoire()));
+      ajouterChant({ nom: base, source: f.name, texte: conv.lignes ? M.structurer(conv.lignes, parDiapo(), memoire())
+        : M.etiqueterDiapos(M.lireStructure(conv.texte).map(([, d]) => d.join("\n")), memoire()) });
       allerA("chants");
     }
   } catch (e) { info(e.message, true, "conv-info"); }
@@ -591,12 +667,17 @@ async function convertir(cible) {
 }
 
 // ---------- Bibliothèque ----------
+let montres = []; // lignes affichées, dans l'ordre
 function afficherBiblio() {
-  if (!moi) return;
   const q = $("biblio-recherche").value.toLowerCase();
-  const lignes = lire("biblio", []).filter((b) => !q || Object.values(b).join(" ").toLowerCase().includes(q));
-  $("biblio-liste").innerHTML = lignes.length ? lignes.map((b) => `<tr><td>${echapper(b.date)}</td><td>${echapper(b.source)}</td><td>${echapper(b.cree)}</td><td>${echapper(b.conversion)}</td></tr>`).join("")
-    : `<tr><td colspan="4" class="doux">Rien pour l'instant.</td></tr>`;
+  montres = lire("biblio", []).filter((b) => !q || [b.date, b.source, b.cree, b.conversion, b.chant?.texte].join(" ").toLowerCase().includes(q));
+  $("biblio-liste").innerHTML = montres.length ? montres.map((b, i) => `<tr><td>${echapper(b.date)}</td><td>${echapper(b.source)}</td><td>${echapper(b.cree)}</td><td>${echapper(b.conversion)}</td><td>${b.chant ? `<button data-rouvrir="${i}">Rouvrir</button>` : ""}</td></tr>`).join("")
+    : `<tr><td colspan="5" class="doux">${q ? "Aucun résultat." : "Rien pour l'instant."}</td></tr>`;
+}
+function rouvrir(i) {
+  const { chant } = montres[i], deja = etat.chants.findIndex((c) => c.nom === chant.nom && c.texte === chant.texte);
+  if (deja < 0) ajouterChant({ ...chant, exporte: true }); else { $("choix").selectedIndex = deja; changerChant(); }
+  allerA("chants");
 }
 
 // ---------- Signaler un problème (liste commune à tous les profils de cet appareil) ----------
@@ -620,22 +701,27 @@ function noterProbleme(envoyer) {
 
 // ---------- démarrage ----------
 await verifierCredits();
+const garder = () => ecrire("reglages", { parDiapo: parDiapo(), taille: taille(), maj: $("maj").checked });
 montrerQui();
+const connu = UTILISATEURS.find((u) => u.nom === sessionStorage.getItem("profil"));
+if (connu) choisirUtilisateur(connu); // page rechargée
 $("profil").addEventListener("click", montrerQui);
 document.querySelectorAll(".onglet").forEach((b) => b.addEventListener("click", () => allerA(b.dataset.page)));
-const garder = () => ecrire("reglages", { parDiapo: $("par-diapo").value, taille: $("taille").value, maj: $("maj").checked });
 $("ouvrir").addEventListener("change", (e) => { ouvrir(e.target.files); e.target.value = ""; });
 $("choisir-modele").addEventListener("change", (e) => { choisirModeles(e.target.files); e.target.value = ""; });
 $("choix").addEventListener("change", changerChant);
+$("renommer").addEventListener("click", renommer);
+$("fermer").addEventListener("click", fermer);
 $("editeur").addEventListener("input", apercuPlusTard);
 $("editeur").addEventListener("paste", coller);
 $("editeur").addEventListener("change", completerEditeur);
-$("par-diapo").addEventListener("change", () => { garder(); redecouper(); });
-$("taille").addEventListener("change", () => { garder(); apercu(); });
+$("par-diapo").addEventListener("change", () => { $("par-diapo").value = parDiapo(); garder(); redecouper(); });
+$("taille").addEventListener("change", () => { $("taille").value = taille(); garder(); apercu(); });
 $("maj").addEventListener("change", () => { garder(); apercu(); });
 $("defaire").addEventListener("click", defaire);
 $("sel-type").addEventListener("change", (e) => changerTypes(selection, e.target.value));
 $("sel-partie").addEventListener("click", etendreSelection);
+$("sel-dupliquer").addEventListener("click", dupliquerSelection);
 $("sel-supprimer").addEventListener("click", supprimerSelection);
 $("sel-vider").addEventListener("click", viderSelection);
 addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("ed").open && selection.size) viderSelection(); });
@@ -649,7 +735,8 @@ $("conv-cibles").querySelectorAll("button").forEach((b) => b.addEventListener("c
 $("pb-envoyer").addEventListener("click", () => noterProbleme(true));
 $("pb-garder").addEventListener("click", () => noterProbleme(false));
 $("biblio-recherche").addEventListener("input", afficherBiblio);
-$("biblio-vider").addEventListener("click", () => { if (confirm("Effacer l'historique de " + moi.nom + " ?")) { ecrire("biblio", []); afficherBiblio(); } });
+$("biblio-liste").addEventListener("click", (e) => e.target.dataset.rouvrir && rouvrir(+e.target.dataset.rouvrir));
+$("biblio-vider").addEventListener("click", () => { if (confirm(`Effacer l'historique de ${moi.nom} ? Ces chants ne pourront plus être rouverts d'ici (vos fichiers ProPresenter ne bougent pas).`)) { ecrire("biblio", []); afficherBiblio(); } });
 addEventListener("dragover", (e) => { e.preventDefault(); document.body.classList.add("depot"); });
 addEventListener("dragleave", (e) => { if (!e.relatedTarget) document.body.classList.remove("depot"); });
 addEventListener("drop", (e) => {
@@ -662,3 +749,19 @@ addEventListener("drop", (e) => {
   allerA("chants");
   ouvrir(f);
 });
+
+// ---------- nouvelle version du site : chargée toute seule tant que rien n'est commencé, sinon un bouton la propose ----------
+let regarde = 0;
+async function chercherVersion() {
+  if (document.hidden || Date.now() - regarde < 300000) return;
+  regarde = Date.now();
+  const page = await fetch(location.pathname, { cache: "reload" }).then((r) => r.text(), () => ""); // hors ligne : rien
+  const v = page.match(/app\.js\?v=([\d.]+)/)?.[1];
+  if (!v || VERSION.endsWith(" " + v)) return;
+  if (moi || sessionStorage.getItem("maj") === v) { $("nouvelle").hidden = false; return; }
+  sessionStorage.setItem("maj", v); location.reload();
+}
+$("nouvelle").addEventListener("click", () => { relever(); location.reload(); });
+addEventListener("pagehide", () => moi && relever());
+document.addEventListener("visibilitychange", chercherVersion);
+chercherVersion();

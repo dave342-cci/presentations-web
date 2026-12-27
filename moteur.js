@@ -226,18 +226,54 @@ function rtfEchapper(texte) {
   return out;
 }
 
-function rtfAvecTexte(rtf, texte) {
+function rtfAvecTexte(rtf, texte, taille) {
   const fin = rtf.lastIndexOf(STROKE);
   if (fin < 0) throw new Error("Diapo modèle sans texte reconnaissable.");
-  return rtf.slice(0, fin + STROKE.length) + rtfEchapper(texte) + "}";
+  let tete = rtf.slice(0, fin + STROKE.length);
+  if (taille) tete = tete.replace(/\\fs\d+/g, `\\fs${Math.round(taille * 2)}`); // en demi-points
+  return tete + rtfEchapper(texte) + "}";
 }
 
-function avecRtf(msg, texte) {
-  return encoder(champs(msg).map(([n, t, v]) => {
-    if (t === 2 && v.startsWith("{\\rtf")) v = rtfAvecTexte(v, texte);
-    else if (t === 2 && v.includes("{\\rtf") && estMessage(v)) v = avecRtf(v, texte);
+const estRtf = ([, t, v]) => t === 2 && v.startsWith("{\\rtf");
+
+function avecRtf(msg, texte, taille) {
+  const liste = champs(msg), ancienne = +liste.find(estRtf)?.[2].match(/\\fs(\d+)/)?.[1] / 2;
+  return encoder(liste.map(([n, t, v]) => {
+    if (estRtf([n, t, v])) v = rtfAvecTexte(v, texte, taille);
+    else if (t === 2 && v.includes("{\\rtf") && estMessage(v)) v = avecRtf(v, texte, taille);
+    else if (n === 3 && taille && ancienne) v = v.replaceAll("\x11" + enReel(ancienne), "\x11" + enReel(taille)); // attributs du texte : police { 2: taille }
     return [n, t, v];
   }));
+}
+
+// ---------- mise en forme du modèle : l'aperçu et le découpage suivent le cadre, la taille et les espacements de ProPresenter ----------
+const reel = (v) => (v ? new DataView(versOctets(v).buffer).getFloat64(0, true) : 0); // 0 n'est pas écrit dans le fichier
+const enReel = (n) => { const o = new Uint8Array(8); new DataView(o.buffer).setFloat64(0, n, true); return versBinaire(o); };
+export const MISE_EN_FORME = { largeur: 1920, x: 47, y: 173, l: 1837, h: 747, vertical: 0, align: "c", taille: 140, espace: 5, interligne: 20, polices: "Helvetica, Arial, sans-serif", gras: false };
+
+function chemin(msg) { // du texte (qui porte le RTF) jusqu'à la diapo : [texte, élément, enveloppe, diapo, …]
+  const liste = champs(msg);
+  if (liste.some(estRtf)) return [liste];
+  for (const [, t, v] of liste) if (t === 2 && v.includes("{\\rtf") && estMessage(v)) { const r = chemin(v); if (r) return [...r, liste]; }
+  return null;
+}
+
+export function miseEnForme(pro) {
+  try {
+    const [texte, element, , diapo] = chemin(champs(pro).find(([n, , v]) => n === 13 && v.includes(STROKE))[2]);
+    const rtf = texte.find(estRtf)[2], tete = rtf.slice(0, rtf.lastIndexOf(STROKE));
+    const dernier = (re) => [...tete.matchAll(re)].at(-1)?.[1], point = (msg, k) => dict(champs(dict(champs(msg || ""))[k] || ""));
+    const cadre = dict(element)[3], origine = point(cadre, 1), dim = point(cadre, 2);
+    const police = (tete.match(new RegExp(`\\\\f${dernier(/\\f(\d+)/g)}(?:\\\\[a-z]+\\d*)* ([^;{}"\\\\]+);`))?.[1] || "Helvetica").trim();
+    const f = {
+      largeur: reel(dict(champs(dict(diapo)[6] || ""))[1]) || 1920, x: reel(origine[1]), y: reel(origine[2]), l: reel(dim[1]), h: reel(dim[2]),
+      vertical: dict(texte)[6]?.brut.charCodeAt(0) || 0, align: dernier(/\\q([lcrj])/g) || "l", taille: dernier(/\\fs(\d+)/g) / 2,
+      espace: (dernier(/\\expndtw(-?\d+)/g) || 0) / 20, interligne: (dernier(/\\slleading(\d+)/g) || 0) / 20, // en vingtièmes de point
+      polices: `"${police}", "${police.split("-")[0].replace(/([a-z])([A-Z])/g, "$1 $2")}", Helvetica, Arial, sans-serif`,
+      gras: /bold|black|heavy/i.test(police) || /\\b(?![a-z0-9])/.test(tete),
+    };
+    return f.l > 100 && f.h > 0 && f.taille > 0 ? f : MISE_EN_FORME;
+  } catch { return MISE_EN_FORME; } // modèle inhabituel : cadre des modèles de David
 }
 
 const uuidDe = (msg) => msg.match(/[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}/)[0];
@@ -265,7 +301,7 @@ export function estModele(pro) {
   try { const h = champs(pro); return h.some(([n, , v]) => n === 13 && v.includes(STROKE)) && h.some(([n]) => n === 12); } catch { return false; }
 }
 
-export function creerPro(modele, titre, sections, couleurs = {}) {
+export function creerPro(modele, titre, sections, couleurs = {}, taille = 0) { // taille : 0 = celle du modèle
   const haut = champs(modele);
   const diapo = haut.find(([n, , v]) => n === 13 && v.includes(STROKE))[2];
   const groupes = [], diapos = [];
@@ -274,7 +310,7 @@ export function creerPro(modele, titre, sections, couleurs = {}) {
   for (const [etiquette, textes] of sections) {
     const ids = [];
     for (const t of textes) {
-      const d = avecRtf(renouvelerUuids(diapo), t);
+      const d = avecRtf(renouvelerUuids(diapo), t, taille);
       ids.push(uuidDe(d));
       diapos.push([13, 2, d]);
     }
@@ -394,11 +430,15 @@ export function structurer(lignes, parDiapo = 2, memoire = []) {
     if (b[0] === "Couplet") b[0] = `Couplet ${++num}`;
     else if (sorte(b[0]) === "Couplet") num = Math.max(num, +b[0].match(/\d+/)?.[0] || 0);
   });
-  return pleins.map(([e, ls]) => {
-    const d = []; for (let i = 0; i < ls.length; i += parDiapo) d.push(ls.slice(i, i + parDiapo).join("\n"));
-    return `[${e}]\n` + d.join("\n\n");
-  }).join("\n\n") + "\n";
+  return enTexte(pleins, parDiapo);
 }
+
+const enTexte = (parties, parDiapo) => parties.map(([e, ls]) => { // [nom, lignes] -> [Nom], puis une diapo toutes les « parDiapo » lignes
+  const d = []; for (let i = 0; i < ls.length; i += parDiapo) d.push(ls.slice(i, i + parDiapo).join("\n"));
+  return `[${e}]\n` + d.join("\n\n");
+}).join("\n\n") + "\n";
+
+export const redecouper = (texte, parDiapo) => enTexte(lireStructure(texte).map(([e, ds]) => [e || "Couplet 1", ds.join("\n").split("\n")]), parDiapo);
 
 export function lireStructure(texte) {
   const sections = [];
@@ -543,7 +583,7 @@ export function apprendre(memoire, sections) { // corrections de David -> mémoi
 }
 
 // ---------- découpage final des diapos ----------
-export const LARGEUR_SURE = 1700; // zone du modèle 1837 px ; Helvetica (Mac) ≈ 4 % plus large qu'Arial : marge
+export const LARGEUR_SURE = 1700; // sans modèle ; sinon le site donne la largeur de son cadre
 const PONCT = ",;:.!?";
 
 export function couperJoliment(ligne, mesure, largeur = LARGEUR_SURE) {
@@ -589,20 +629,20 @@ export function sansLigneSeule(diapos, maxi = 3) {
   return d.map((x) => x.join("\n"));
 }
 
-export function diaposFinales(texte, mesure, { maxi = 3, majuscules = false } = {}) {
+export function diaposFinales(texte, mesure, { maxi = 3, majuscules = false, largeur = LARGEUR_SURE } = {}) {
   const parties = [];
   for (const [etiq, diapos] of lireStructure(texte)) {
     let sortie = [];
     for (const dia of diapos) {
       const lignes = dia.split("\n").filter((l) => !INDICATION.test(l.trim()) && /[\p{L}\p{N}_]/u.test(l)).map(nettoyer).filter(Boolean);
-      const morceaux = lignes.map((l) => couperJoliment(l, mesure));
+      const morceaux = lignes.map((l) => couperJoliment(l, mesure, largeur));
       if (!morceaux.length) continue;
       if (morceaux.reduce((s, m) => s + m.length, 0) <= Math.min(2, maxi)) { sortie.push(morceaux.flat().join("\n")); continue; }
       const paquets = [];
       for (const ms of morceaux) {
         if (ms.length > maxi) {
           const p = []; for (let k = 0; k < ms.length; k += 2) p.push(ms.slice(k, k + 2));
-          if (p.at(-1).length === 1) { const seul = p.pop(); p[p.length - 1] = p.at(-1).concat(seul); }
+          if (maxi > 2 && p.at(-1).length === 1) { const seul = p.pop(); p[p.length - 1] = p.at(-1).concat(seul); }
           paquets.push(...p);
         } else if (paquets.length && paquets.at(-1).length + ms.length <= 2) paquets[paquets.length - 1] = paquets.at(-1).concat(ms);
         else paquets.push([...ms]);
