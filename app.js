@@ -1,7 +1,7 @@
 ﻿// Interface de « Présentations » (web). Le travail se fait dans ce navigateur : aucun envoi.
-import * as M from "./moteur.js?v=1.9";
+import * as M from "./moteur.js?v=1.10";
 
-const VERSION = "Version web 1.9";
+const VERSION = "Version web 1.10";
 const CREDITS = "© 2026 David Akpan · Tous droits réservés";
 const EMPREINTE_CREDITS = "f9916e8047e13f54f09c2c792f1b73393b6ae708cb8035b679de0d9ae00b5f80";
 const PDFJS = "https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/";
@@ -154,18 +154,23 @@ function apercu() {
   const frag = document.createDocumentFragment();
   let n = 0, trop = 0;
   $("defaire").disabled = !etat.chants[etat.courant]?.historique?.length;
-  for (const [etiq, diapos] of sectionsDe($("editeur").value, etat.chants[etat.courant]?.manuel)) {
+  const sections = sectionsDe($("editeur").value, etat.chants[etat.courant]?.manuel), noms = sections.map(([e]) => e);
+  for (const [etiq, diapos] of sections) {
     for (const d of diapos) {
       n++;
       const bloc = document.createElement("div"), p = document.createElement("p"), carre = document.createElement("i"), c = document.createElement("canvas");
-      const index = n - 1;
-      bloc.className = "diapo"; bloc.tabIndex = 0; bloc.setAttribute("role", "button"); bloc.title = "Cliquer pour modifier";
-      bloc.setAttribute("aria-label", `Modifier la diapo ${n}, ${etiq || "Diapo"} : ${d.replace(/\n/g, " ")}`);
-      bloc.addEventListener("click", () => modifierDiapo(index));
-      bloc.addEventListener("keydown", (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); modifierDiapo(index); } });
+      const index = n - 1, type = document.createElement("select");
+      bloc.className = "diapo";
+      type.append(...choixTypes(noms, etiq || "Diapo")); type.title = "Changer le type de toute la partie";
+      type.setAttribute("aria-label", `Type de la diapo ${n}`);
+      type.addEventListener("change", () => changerType(index, type.value));
+      c.tabIndex = 0; c.setAttribute("role", "button"); c.title = "Cliquer pour modifier";
+      c.setAttribute("aria-label", `Modifier la diapo ${n}, ${etiq || "Diapo"} : ${d.replace(/\n/g, " ")}`);
+      c.addEventListener("click", () => modifierDiapo(index));
+      c.addEventListener("keydown", (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); modifierDiapo(index); } });
       if (lignesEcran(d) > 3) { bloc.classList.add("trop"); trop++; }
       carre.style.background = COULEURS[M.sorte(etiq)] || "#636366";
-      p.append(carre, `${n}. ${etiq || "Diapo"}`);
+      p.append(carre, `${n}.`, type);
       dessiner(c, d);
       bloc.append(p, c);
       frag.append(bloc);
@@ -179,14 +184,38 @@ function apercu() {
 let diapos = [], choisie = 0;
 const morceauxDe = (texte) => texte.split(/\n\s*\n/).map((t) => t.split("\n").map((l) => l.trim()).filter(Boolean).join("\n")).filter(Boolean);
 
-function modifierDiapo(i) {
+function choixTypes(noms, actuel) { // Titre, Couplet 1… (un de plus que le dernier), Refrain, Pont…
+  const couplets = Math.max(0, ...noms.map((x) => +x.match(/^Couplet (\d+)/)?.[1] || 0));
+  const tous = ["Titre", ...Array.from({ length: couplets + 1 }, (_, k) => `Couplet ${k + 1}`), "Refrain", "Pont", "Intro", "Fin"];
+  if (!tous.includes(actuel)) tous.unshift(actuel);
+  return tous.map((x) => new Option(x, x, false, x === actuel));
+}
+
+function lireDiapos() {
   if (etat.courant < 0) ajouterChant("Chant", null, etiquete($("editeur").value)); // texte collé sans PDF
   diapos = M.aplatir(sectionsDe($("editeur").value, etat.chants[etat.courant].manuel));
+}
+
+function garderDiapos(r) {
+  const c = etat.chants[etat.courant], texte = M.versTexte(r);
+  if (texte === M.versTexte(diapos)) return;
+  (c.historique ??= []).push([$("editeur").value, !!c.manuel]);
+  c.manuel = true; $("editeur").value = texte;
+  info("Diapo modifiée. « ↶ Annuler » revient en arrière.");
+  apercu();
+}
+
+function changerType(i, nom) { // menu au-dessus de la diapo : toute la partie
+  lireDiapos();
+  garderDiapos(M.changerNom(diapos, i, nom, true));
+  $("apercu").children[i]?.querySelector("select").focus({ preventScroll: true });
+}
+
+function modifierDiapo(i) {
+  lireDiapos();
   choisie = i;
-  const d = diapos[i], couplets = Math.max(0, ...diapos.map((x) => +x.nom.match(/^Couplet (\d+)/)?.[1] || 0));
-  const noms = ["Titre", ...Array.from({ length: couplets + 1 }, (_, k) => `Couplet ${k + 1}`), "Refrain", "Pont", "Intro", "Fin"];
-  if (!noms.includes(d.nom)) noms.unshift(d.nom);
-  $("ed-nom").replaceChildren(...noms.map((x) => new Option(x, x, false, x === d.nom)));
+  const d = diapos[i];
+  $("ed-nom").replaceChildren(...choixTypes(diapos.map((x) => x.nom), d.nom));
   const taillePartie = diapos.filter((x) => x.partie === d.partie).length;
   $("ed-toute").checked = true; $("ed-toute-ligne").hidden = taillePartie < 2;
   $("ed-toute-nb").textContent = taillePartie;
@@ -207,7 +236,7 @@ function apercuDiapo() {
 }
 
 function appliquerDiapo(action) { // le type et le texte de la fenêtre sont toujours enregistrés avec l'action
-  const c = etat.chants[etat.courant], textes = morceauxDe($("ed-texte").value);
+  const textes = morceauxDe($("ed-texte").value);
   if (!textes.length && action !== "supprimer") { $("ed-note").textContent = "Le texte est vide : utilisez « Supprimer » pour enlever la diapo."; $("ed-note").classList.add("erreur"); return; }
   let r = M.changerNom(diapos, choisie, $("ed-nom").value, !$("ed-toute-ligne").hidden && $("ed-toute").checked);
   const d = r[choisie], neuves = textes.map((texte) => ({ ...d, texte }));
@@ -223,14 +252,8 @@ function appliquerDiapo(action) { // le type et le texte de la fenêtre sont tou
     else r.splice(choisie, 0, ...r.splice(choisie + neuves.length, 1));
     suite = vers;
   }
-  const texte = M.versTexte(r);
-  if (texte !== M.versTexte(diapos)) {
-    (c.historique ??= []).push([$("editeur").value, !!c.manuel]);
-    c.manuel = true; $("editeur").value = texte;
-    info("Diapo modifiée. « ↶ Annuler » revient en arrière.");
-    apercu();
-  }
-  if (suite === null) { $("ed").close(); $("apercu").children[Math.min(choisie, r.length - 1)]?.focus(); }
+  garderDiapos(r);
+  if (suite === null) { $("ed").close(); $("apercu").children[Math.min(choisie, r.length - 1)]?.querySelector("canvas").focus({ preventScroll: true }); }
   else modifierDiapo(suite);
 }
 

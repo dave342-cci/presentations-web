@@ -55,9 +55,10 @@ textarea { width: 100%; height: 100%; resize: none; background: var(--carte); co
 .diapo p { margin: 0 0 5px; color: var(--texte); font-size: 14px; font-weight: 600; display: flex; align-items: center; gap: 6px; }
 .diapo p i { width: 10px; height: 10px; border-radius: 2px; display: inline-block; }
 .diapo canvas { width: 100%; aspect-ratio: 16 / 9; display: block; border: 1px solid var(--bord); border-radius: 4px; background: #000; }
-.diapo { cursor: pointer; border-radius: 6px; }
-.diapo:hover canvas, .diapo:focus-visible canvas { border-color: var(--bleu); box-shadow: 0 0 0 2px var(--bleu); }
-.diapo:focus { outline: none; }
+.diapo canvas { cursor: pointer; }
+.diapo select { min-width: 0; padding: 3px 6px; font-weight: 600; cursor: pointer; }
+.diapo canvas:hover, .diapo canvas:focus-visible { border-color: var(--bleu); box-shadow: 0 0 0 2px var(--bleu); }
+.diapo canvas:focus { outline: none; }
 #ed { width: min(640px, 94vw); background: var(--menu); color: var(--texte); border: 1px solid var(--bord); border-radius: 14px; padding: 18px; }
 #ed[open] { display: flex; flex-direction: column; gap: 12px; animation: entree .18s ease-out; }
 #ed::backdrop { background: rgba(0,0,0,.6); }
