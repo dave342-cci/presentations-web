@@ -301,7 +301,18 @@ export function lireEtiquette(ligne) { // « REFRAIN (x2) », « 2e couplet », 
   return null;
 }
 
+const CAPITALES = (l) => /\p{Lu}.*\p{Lu}/u.test(l) && !/\p{Ll}/u.test(l);
+
+export function separerTitre(lignes) { // « MON CHANT » en capitales collé aux paroles : une ligne vide l'en sépare
+  const debut = lignes.findIndex(Boolean);
+  let fin = debut;
+  while (fin >= 0 && lignes[fin] && CAPITALES(lignes[fin]) && !lireEtiquette(lignes[fin])) fin++;
+  if (fin <= debut || fin - debut > 3 || !lignes.slice(fin).some((l) => /\p{Ll}/u.test(l))) return lignes;
+  return [lignes.slice(debut, fin).join(" "), "", ...lignes.slice(fin)];
+}
+
 export function structurer(lignes, parDiapo = 2, memoire = []) {
+  lignes = separerTitre(lignes);
   const blocs = []; let courant = null;
   const nouveau = (e) => { courant = [e, []]; blocs.push(courant); };
   const lues = lignes.map(lireEtiquette), aDesEtiquettes = lues.some(Boolean);

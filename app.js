@@ -1,7 +1,7 @@
 ﻿// Interface de « Présentations » (web). Le travail se fait dans ce navigateur : aucun envoi.
-import * as M from "./moteur.js?v=1.8";
+import * as M from "./moteur.js?v=1.9";
 
-const VERSION = "Version web 1.8";
+const VERSION = "Version web 1.9";
 const CREDITS = "© 2026 David Akpan · Tous droits réservés";
 const EMPREINTE_CREDITS = "f9916e8047e13f54f09c2c792f1b73393b6ae708cb8035b679de0d9ae00b5f80";
 const PDFJS = "https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/";
@@ -256,22 +256,33 @@ async function chargerPdfjs() {
 }
 const ouvrirPdf = async (fichier) => (await chargerPdfjs()).getDocument({ data: new Uint8Array(await fichier.arrayBuffer()) }).promise;
 
+function extraireTitre(lignes) { // retire et renvoie les premières lignes écrites plus gros (ou dans une autre police) que les paroles
+  if (lignes.length < 4) return "";
+  const milieu = (v) => [...v].sort((a, b) => a - b)[v.length >> 1], corps = milieu(lignes.map((l) => l.h));
+  let n = 0;
+  while (n < 3 && lignes[n].h > corps * 1.15) n++;
+  if (!n && lignes.slice(1).every((l) => l.police !== lignes[0].police)) n = 1;
+  if (!n || lignes[n].h > corps * 1.15 || M.lireEtiquette(lignes[0].t)) return ""; // 4 grosses lignes : ce n'est pas un titre
+  return lignes.splice(0, n).map((l) => l.t).join(" ");
+}
+
 async function lignesPage(page) { // lignes du texte, '' quand l'écart vertical trahit une ligne vide
   const contenu = await page.getTextContent();
-  const morceaux = contenu.items.filter((it) => it.str !== undefined).map((it) => ({ t: it.str, x: it.transform[4], y: it.transform[5] }));
+  const morceaux = contenu.items.filter((it) => it.str !== undefined).map((it) => ({ t: it.str, x: it.transform[4], y: it.transform[5], h: Math.hypot(it.transform[2], it.transform[3]), police: it.fontName }));
   morceaux.sort((a, b) => b.y - a.y || a.x - b.x);
   const lignes = [];
   for (const m of morceaux) {
     const der = lignes.at(-1);
     if (der && Math.abs(der.y - m.y) < 2) der.t += (der.t.endsWith(" ") || m.t.startsWith(" ") ? "" : " ") + m.t;
-    else lignes.push({ t: m.t, y: m.y });
+    else if (m.t.trim()) lignes.push({ ...m });
   }
-  const pleines = lignes.map((l) => ({ t: l.t.replace(/\s+/g, " ").trim(), y: l.y })).filter((l) => l.t);
+  const pleines = lignes.map((l) => ({ ...l, t: l.t.replace(/\s+/g, " ").trim() })).filter((l) => l.t);
   if (pleines.length > 1 && /^[-–\s]*\d{1,3}[-–\s]*$/.test(pleines.at(-1).t)) pleines.pop(); // numéro de page
+  const titre = page.pageNumber === 1 ? extraireTitre(pleines) : "";
   const pas = pleines.slice(1).map((l, i) => pleines[i].y - l.y);
   // interligne normal = quart inférieur : avec des strophes de 2 lignes, la moitié des écarts sont des lignes vides
   const normal = [...pas].sort((a, b) => a - b)[Math.floor(pas.length / 4)] || 0;
-  const sortie = [];
+  const sortie = titre ? [titre, ""] : [];
   pleines.forEach((l, i) => { if (i && normal && pas[i - 1] > normal * 1.4) sortie.push(""); sortie.push(l.t); });
   return sortie;
 }
