@@ -315,10 +315,33 @@ export function separerTitre(lignes) { // « MON CHANT » en capitales collé au
   return [lignes.slice(debut, fin).join(" "), "", ...lignes.slice(fin)];
 }
 
+export function retrouverParties(lignes) { // texte copié d'un PDF : les lignes vides sont perdues (ou il y en a une après chaque ligne)
+  let l = [...lignes];
+  while (l.length && !l[0]) l.shift();
+  while (l.length && !l.at(-1)) l.pop();
+  if (l.length > 6 && l.every((x, i) => !x || i === l.length - 1 || !l[i + 1])) l = l.filter((x, i) => x || !l[i - 1]); // une vide partout : on en retire une
+  const titre = l.length > 2 && !l[1] ? 2 : 0, corps = l.slice(titre);
+  if (corps.length < 6 || corps.some((x) => !x)) return l;
+  const cles = corps.map(normaliser), n = cles.length, coupes = new Set();
+  for (let i = 0; i < n; i++) for (let j = i + 2; j < n; j++) { // passages d'au moins 2 lignes chantés plusieurs fois : une partie commence et finit là
+    if (cles[i] !== cles[j] || (i && cles[i - 1] === cles[j - 1])) continue;
+    let k = 1;
+    while (i + k < j && j + k < n && cles[i + k] === cles[j + k]) k++;
+    if (k > 1) for (const x of [i, i + k, j, j + k]) coupes.add(x);
+  }
+  const sortie = l.slice(0, titre); let debut = 0;
+  corps.forEach((x, i) => {
+    if (coupes.has(i) && i - debut > 1 && n - i > 1) { sortie.push(""); debut = i; }
+    sortie.push(x);
+  });
+  return sortie;
+}
+
 export function structurer(lignes, parDiapo = 2, memoire = []) {
   lignes = separerTitre(lignes.map(apostrophes));
   const blocs = []; let courant = null;
   const nouveau = (e) => { courant = [e, []]; blocs.push(courant); };
+  if (!lignes.some(lireEtiquette)) lignes = retrouverParties(lignes);
   const lues = lignes.map(lireEtiquette), aDesEtiquettes = lues.some(Boolean);
   const coupletsEcrits = lues.some((e) => e && sorte(e.nom) === "Couplet");
   lignes.forEach((l, i) => {

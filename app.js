@@ -1,7 +1,7 @@
 ﻿// Interface de « Présentations » (web). Le travail se fait dans ce navigateur : aucun envoi.
-import * as M from "./moteur.js?v=1.11";
+import * as M from "./moteur.js?v=1.12";
 
-const VERSION = "Version web 1.11";
+const VERSION = "Version web 1.12";
 const CREDITS = "© 2026 David Akpan · Tous droits réservés";
 const EMPREINTE_CREDITS = "f9916e8047e13f54f09c2c792f1b73393b6ae708cb8035b679de0d9ae00b5f80";
 const PDFJS = "https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/";
@@ -147,6 +147,21 @@ function completerEditeur() { // après un collage ou en quittant la case : écr
 function sectionsDe(texte, manuel) {
   if (!manuel) return M.diaposFinales(etiquete(texte), mesure, { majuscules: $("maj").checked });
   return M.lireStructure(etiquete(texte)).map(([e, ds]) => [e, $("maj").checked ? ds.map(M.majuscule) : ds]);
+}
+
+function coller(ev) {
+  const pdfs = [...(ev.clipboardData?.files || [])].filter((f) => /\.pdf$/i.test(f.name));
+  if (pdfs.length) { ev.preventDefault(); ouvrir(pdfs); return; } // le fichier PDF lui-même a été copié
+  const avant = $("editeur").value;
+  setTimeout(() => {
+    const colle = $("editeur").value;
+    if (!colle.trim() || /^\s*\[.+\]\s*$/m.test(colle)) return completerEditeur();
+    const lignes = colle.split(/\r?\n/).map((l) => l.trim()), texte = etiquete(colle); // tout le texte est neuf : un nouveau chant
+    const nom = M.lireStructure(texte)[0][1][0].replace(/\n/g, " ").replace(/[\\/:*?"<>|]/g, "").slice(0, 60).trim() || "Chant";
+    $("editeur").value = avant;
+    ajouterChant(nom, lignes, texte);
+    info("Texte collé. Si vous avez le PDF, ouvrez-le plutôt avec « ① Ouvrir des PDF… » : le titre et les parties y sont mieux reconnus.");
+  });
 }
 
 function apercu() {
@@ -559,7 +574,7 @@ $("ouvrir").addEventListener("change", (e) => { ouvrir(e.target.files); e.target
 $("choisir-modele").addEventListener("change", (e) => { choisirModeles(e.target.files); e.target.value = ""; });
 $("choix").addEventListener("change", changerChant);
 $("editeur").addEventListener("input", apercuPlusTard);
-$("editeur").addEventListener("paste", () => setTimeout(completerEditeur));
+$("editeur").addEventListener("paste", coller);
 $("editeur").addEventListener("change", completerEditeur);
 $("par-diapo").addEventListener("change", () => { garder(); redecouper(); });
 $("taille").addEventListener("change", () => { garder(); apercu(); });
