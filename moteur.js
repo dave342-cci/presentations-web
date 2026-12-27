@@ -246,12 +246,14 @@ const COULEURS_DEFAUT = Object.fromEntries(Object.entries({
   "Verse 1": "1d0000803f250000803f", "Chorus 1": "0d0000803f250000803f", "Bridge 1": "0d0000803f150000803f1d0000803f250000803f",
 }).map(([nom, hexa]) => [nom, hexa.replace(/../g, (o) => String.fromCharCode(parseInt(o, 16)))]));
 
+const nomLu = (v) => deUtf8(v).replaceAll("\u00a0", " ");
+
 export function couleursGroupes(pros) {
   const couleurs = {};
   for (const pro of pros) for (const [num, , v] of champs(pro)) {
     if (num !== 12) continue;
     const tete = dict(champs(dict(champs(v))[1]));
-    if (tete[2] && tete[3] !== undefined) couleurs[deUtf8(tete[2])] ??= tete[3];
+    if (tete[2] && tete[3] !== undefined) couleurs[nomLu(tete[2])] ??= tete[3];
   }
   return { ...COULEURS_DEFAUT, ...couleurs };
 }
@@ -264,6 +266,8 @@ export function creerPro(modele, titre, sections, couleurs = {}) {
   const haut = champs(modele);
   const diapo = haut.find(([n, , v]) => n === 13 && v.includes(STROKE))[2];
   const groupes = [], diapos = [];
+  // ProPresenter remplace la couleur des groupes dont il connaît le nom (« Verse 2 » = bleu foncé). Une espace insécable dans le nom garde la nôtre.
+  const aNous = new Set(["Verse", ...sections.map(([e]) => nomGroupe(e).split(" ")).filter(([, n]) => +n > 1).map(([b]) => b)]);
   for (const [etiquette, textes] of sections) {
     const ids = [];
     for (const t of textes) {
@@ -272,7 +276,7 @@ export function creerPro(modele, titre, sections, couleurs = {}) {
       diapos.push([13, 2, d]);
     }
     const nom = nomGroupe(etiquette), base = nom.split(" ")[0]; // même couleur pour tous les couplets, tous les refrains, tous les ponts
-    const tete = [[1, 2, encoder([[1, 2, nouvelUuid()]])], [2, 2, utf8(nom)]];
+    const tete = [[1, 2, encoder([[1, 2, nouvelUuid()]])], [2, 2, utf8(aNous.has(base) ? nom.replace(" ", "\u00a0") : nom)]];
     const coul = couleurs[`${base} 1`] ?? couleurs[nom];
     if (coul !== undefined) tete.push([3, 2, coul]);
     tete.push([4, 2, ""]);
@@ -292,7 +296,7 @@ export function lireChant(pro) { // [(nom de groupe, [texte])] : pour vérifier 
   }
   return haut.filter(([n]) => n === 12).map(([, , v]) => {
     const f = champs(v), tete = dict(champs(f[0][2]));
-    return [tete[2] ? deUtf8(tete[2]) : "", f.filter(([k]) => k === 2).map(([, , x]) => textes[uuidDe(x)] ?? "")];
+    return [tete[2] ? nomLu(tete[2]) : "", f.filter(([k]) => k === 2).map(([, , x]) => textes[uuidDe(x)] ?? "")];
   });
 }
 
