@@ -202,6 +202,8 @@ const GROUPES = { couplet: "Verse", refrain: "Chorus", pont: "Bridge" };
 const STROKE = "\\strokec3 ";
 
 export function nomGroupe(etiquette) {
+  const pre = etiquette.trim().match(/^Pré-refrain\s*(\d*)$/i);
+  if (pre) return `Pre-Chorus ${pre[1]}`.trim();
   const m = etiquette.trim().match(/^([\p{L}\p{N}_]+)\s*(\d*)/u);
   if (m && GROUPES[m[1].toLowerCase()]) return `${GROUPES[m[1].toLowerCase()]} ${m[2] || 1}`;
   return etiquette.trim();
@@ -244,6 +246,7 @@ const dict = (liste) => Object.fromEntries(liste.map(([n, , x]) => [n, x]));
 // Couleurs (RVBA, protobuf) des groupes absents du modèle choisi : sinon ils arrivent sans couleur dans ProPresenter.
 const COULEURS_DEFAUT = Object.fromEntries(Object.entries({
   "Verse 1": "1d0000803f250000803f", "Chorus 1": "0d0000803f250000803f", "Bridge 1": "0d0000803f150000803f1d0000803f250000803f",
+  "Pre-Chorus": "0d0000803f15cdcc0c3f250000803f",
 }).map(([nom, hexa]) => [nom, hexa.replace(/../g, (o) => String.fromCharCode(parseInt(o, 16)))]));
 
 const nomLu = (v) => deUtf8(v).replaceAll("\u00a0", " ");
@@ -277,7 +280,7 @@ export function creerPro(modele, titre, sections, couleurs = {}) {
     }
     const nom = nomGroupe(etiquette), base = nom.split(" ")[0]; // même couleur pour tous les couplets, tous les refrains, tous les ponts
     const tete = [[1, 2, encoder([[1, 2, nouvelUuid()]])], [2, 2, utf8(aNous.has(base) ? nom.replace(" ", "\u00a0") : nom)]];
-    const coul = couleurs[`${base} 1`] ?? couleurs[nom];
+    const coul = couleurs[`${base} 1`] ?? couleurs[nom] ?? couleurs[base];
     if (coul !== undefined) tete.push([3, 2, coul]);
     tete.push([4, 2, ""]);
     groupes.push([12, 2, encoder([[1, 2, encoder(tete)], ...ids.map((i) => [2, 2, encoder([[1, 2, i]])])])]);
@@ -312,7 +315,7 @@ function rtfVersTexte(rtf) {
 // ---------- chants : lignes du PDF -> texte de travail ----------
 const NOMS = { couplet: "Couplet", strophe: "Couplet", verset: "Couplet", verse: "Couplet", refrain: "Refrain", chorus: "Refrain", choeur: "Refrain",
   pont: "Pont", bridge: "Pont", intro: "Intro", introduction: "Intro", fin: "Fin", final: "Fin", outro: "Fin", coda: "Coda" };
-const TITRE_PARTIE = /^[\s[(*_–—•-]*(?:(\d+)\s*(?:ère|er|ème|eme|e)\s+)?(couplet|strophe|verset|verse|refrain|chorus|ch(?:œ|oe)ur|pont|bridge|introduction|intro|final|fin|outro|coda)s?(?=[x×]\s*\d|[^\p{L}'’]|$)\s*(?:n\s*[°o]\s*)?(\d+(?!\d|\s*(?:x|×|fois)))?(.*)$/iu;
+const TITRE_PARTIE = /^[\s[(*_–—•-]*(?:(\d+)\s*(?:ère|er|ème|eme|e)\s+)?(pr[ée][\s-]?(?:refrain|chorus)|couplet|strophe|verset|verse|refrain|chorus|ch(?:œ|oe)ur|pont|bridge|introduction|intro|final|fin|outro|coda)s?(?=[x×]\s*\d|[^\p{L}'’]|$)\s*(?:n\s*[°o]\s*)?(\d+(?!\d|\s*(?:x|×|fois)))?(.*)$/iu;
 const SANS_PAROLES = /^[\s\])*_.:–—-]*(?:[([]?\s*(?:[x×]\s*\d+|\d+\s*(?:[x×]|fois)|bis|ter)\s*[)\]]?[\s\])*_.:–—-]*)?$/i;
 const NUMERO = /^\s*(\d+)\s*[.)]\s+(.*)$/;
 const REFRAIN = /^\s*(?:R\s*[/:]|Réf?\s*[.:/])\s*(.*)$/;
@@ -320,7 +323,7 @@ const REFRAIN = /^\s*(?:R\s*[/:]|Réf?\s*[.:/])\s*(.*)$/;
 export function lireEtiquette(ligne) { // « REFRAIN (x2) », « 2e couplet », « [Chorus] », « Refrain : paroles » -> { nom, reste } ; sinon null
   let m = ligne.match(TITRE_PARTIE);
   if (m) {
-    const nom = NOMS[m[2].toLowerCase().replace("œ", "oe")], num = m[1] || m[3];
+    const nom = /^pr/i.test(m[2]) ? "Pré-refrain" : NOMS[m[2].toLowerCase().replace("œ", "oe")], num = m[1] || m[3];
     const paroles = SANS_PAROLES.test(m[4]) ? "" : m[4].match(/^[\s\])*_]*(?:\([^)]*\)\s*)?[:\])]\s*(\S.*)$/)?.[1];
     if (paroles !== undefined) return { nom: num ? `${nom} ${num}` : nom, reste: paroles };
   }
@@ -446,7 +449,7 @@ export function ressemblance(x, y) {
 
 export function sorte(etiq) {
   const mot = ((etiq || "").trim().split(/\s+/)[0] || "").toLowerCase();
-  return ANGLAIS[mot] || ["Couplet", "Refrain", "Pont", "Titre"].find((s) => s.toLowerCase() === mot) || null;
+  return ANGLAIS[mot] || ["Couplet", "Refrain", "Pré-refrain", "Pont", "Titre"].find((s) => s.toLowerCase() === mot) || null;
 }
 
 function contientTitre(titre, bloc) { // au moins 3 mots du titre à la suite, et plus de la moitié : « C'est toi que mon coeur aime »
@@ -468,7 +471,7 @@ export function etiqueter(blocs, memoire = []) {
   }
   const titre = n > 0 && !blocs[0].trim().includes("\n") && occ[famille[0]] === 1;
   const ouverture = famille[titre ? 1 : 0]; // à égalité, la partie qui ouvre le chant est un couplet, pas le refrain
-  const toutes = fams.filter((f) => occ[f] > 1).sort((x, y) => occ[y] - occ[x] || (x === ouverture) - (y === ouverture) || blocs[y].length - blocs[x].length || x - y);
+  const toutes = fams.filter((f) => occ[f] > 1 && connu[f] !== "Pré-refrain").sort((x, y) => occ[y] - occ[x] || (x === ouverture) - (y === ouverture) || blocs[y].length - blocs[x].length || x - y);
   if (toutes.length && (toutes.length === 1 || occ[toutes[0]] > occ[toutes[1]] || !Object.values(connu).includes("Refrain")))
     connu[toutes[0]] = "Refrain"; // la partie la plus chantée de CE chant
   if (titre) for (const f of toutes) if (f !== ouverture && contientTitre(blocs[0], blocs[f])) connu[f] = "Refrain"; // une partie répétée qui cite le titre
@@ -507,7 +510,7 @@ export function avecEtiquettes(texte, parDiapo = 2, memoire = []) { // texte col
   if (/^\s*\[.+\]\s*$/m.test(texte)) // déjà étiqueté : seules les lignes « Refrain », « Couplet 2 »… ajoutées à la main sont converties
     return texte.split("\n").map((l) => {
       const e = /^\s*\[.+\]\s*$/.test(l) || !TITRE_PARTIE.test(l) ? null : lireEtiquette(l);
-      return e && !e.reste && ["Couplet", "Refrain", "Pont"].includes(sorte(e.nom)) ? `\n[${e.nom}]` : l;
+      return e && !e.reste && ["Couplet", "Refrain", "Pré-refrain", "Pont"].includes(sorte(e.nom)) ? `\n[${e.nom}]` : l;
     }).join("\n");
   return structurer(texte.split(/\r?\n/).map((l) => l.trim()), parDiapo, memoire);
 }

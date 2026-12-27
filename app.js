@@ -1,7 +1,7 @@
 ﻿// Interface de « Présentations » (web). Le travail se fait dans ce navigateur : aucun envoi.
-import * as M from "./moteur.js?v=1.16";
+import * as M from "./moteur.js?v=1.17";
 
-const VERSION = "Version web 1.16";
+const VERSION = "Version web 1.17";
 const CREDITS = "© 2026 David Akpan · Tous droits réservés";
 const EMPREINTE_CREDITS = "f9916e8047e13f54f09c2c792f1b73393b6ae708cb8035b679de0d9ae00b5f80";
 const PDFJS = "https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/";
@@ -133,7 +133,7 @@ function dessiner(canvas, texte) {
   });
 }
 
-const COULEURS = { Couplet: "#0a3cff", Refrain: "#ff2d2d", Pont: "#f5f5f5", Titre: "#8e8e93" };
+const COULEURS = { Couplet: "#0a3cff", Refrain: "#ff2d2d", "Pré-refrain": "#ff8c00", Pont: "#f5f5f5", Titre: "#8e8e93" };
 let attenteApercu = 0;
 function apercuPlusTard() { clearTimeout(attenteApercu); attenteApercu = setTimeout(apercu, 250); } // pas à chaque touche
 
@@ -212,7 +212,7 @@ const morceauxDe = (texte) => texte.split(/\n\s*\n/).map((t) => t.split("\n").ma
 
 function choixTypes(noms, actuel) { // Titre, Couplet 1… (un de plus que le dernier), Refrain, Pont…
   const couplets = Math.max(0, ...noms.map((x) => +x.match(/^Couplet (\d+)/)?.[1] || 0));
-  const tous = ["Titre", ...Array.from({ length: couplets + 1 }, (_, k) => `Couplet ${k + 1}`), "Refrain", "Pont", "Intro", "Fin"];
+  const tous = ["Titre", ...Array.from({ length: couplets + 1 }, (_, k) => `Couplet ${k + 1}`), "Pré-refrain", "Refrain", "Pont", "Intro", "Fin"];
   if (!tous.includes(actuel)) tous.unshift(actuel);
   return tous.map((x) => new Option(x, x, false, x === actuel));
 }
@@ -457,7 +457,7 @@ async function choisirModeles(fichiers) {
     try {
       if (/\.json$/i.test(f.name)) { // ia_memoire.json de l'appli : reste dans ce navigateur
         const lu = JSON.parse(await f.text());
-        if (!Array.isArray(lu) || !lu.every((m) => typeof m?.texte === "string" && ["Couplet", "Refrain", "Pont"].includes(m.sorte))) throw new Error("ce n'est pas une mémoire de chants.");
+        if (!Array.isArray(lu) || !lu.every((m) => typeof m?.texte === "string" && ["Couplet", "Refrain", "Pré-refrain", "Pont"].includes(m.sorte))) throw new Error("ce n'est pas une mémoire de chants.");
         const connus = new Set(mem.map((m) => m.texte));
         for (const { texte, sorte } of lu) if (!connus.has(texte)) { mem.push({ texte, sorte }); connus.add(texte); }
         continue;
