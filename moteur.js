@@ -294,7 +294,7 @@ export function structurer(lignes, parDiapo = 2, memoire = []) {
   const aDesEtiquettes = lignes.some((l) => ETIQUETTE.test(l) || NUMERO.test(l) || REFRAIN.test(l));
   for (const l of lignes) {
     let m;
-    if (ETIQUETTE.test(l)) nouveau(l.trim().replace(/:+$/, ""));
+    if (ETIQUETTE.test(l)) nouveau(l.trim().replace(/\s*:+$/, ""));
     else if ((m = l.match(NUMERO))) { nouveau(`Couplet ${m[1]}`); courant[1].push(m[2]); }
     else if ((m = l.match(REFRAIN))) { nouveau("Refrain"); if (m[1]) courant[1].push(m[1]); }
     else if (!l) { if (!aDesEtiquettes && courant && courant[1].length) courant = null; }
@@ -392,6 +392,21 @@ export function etiqueter(blocs, memoire = []) {
     sortie.push(s);
   });
   return sortie;
+}
+
+export function etiqueterDiapos(blocs, memoire = []) { // une diapo PowerPoint = un bloc ; diapos voisines de même sorte = une seule partie
+  const parties = []; let couplet = 0;
+  etiqueter(blocs, memoire).forEach((e, i) => {
+    const s = sorte(e);
+    if (parties.at(-1)?.sorte === s) parties.at(-1).diapos.push(blocs[i]);
+    else parties.push({ sorte: s, nom: s === "Couplet" ? `Couplet ${++couplet}` : s, diapos: [blocs[i]] });
+  });
+  return parties.map((p) => `[${p.nom}]\n${p.diapos.join("\n\n")}`).join("\n\n") + "\n";
+}
+
+export function avecEtiquettes(texte, parDiapo = 2, memoire = []) { // texte collé ou tapé sans [Refrain]… : on les trouve
+  if (!texte.trim() || /^\s*\[.+\]\s*$/m.test(texte)) return texte;
+  return structurer(texte.split(/\r?\n/).map((l) => l.trim()), parDiapo, memoire);
 }
 
 export function apprendre(memoire, sections) { // corrections de David -> mémoire (dans ce navigateur seulement)

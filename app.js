@@ -1,7 +1,7 @@
 ﻿// Interface de « Présentations » (web). Le travail se fait dans ce navigateur : aucun envoi.
-import * as M from "./moteur.js?v=1.5";
+import * as M from "./moteur.js?v=1.6";
 
-const VERSION = "Version web 1.5";
+const VERSION = "Version web 1.6";
 const CREDITS = "© 2026 David Akpan · Tous droits réservés";
 const EMPREINTE_CREDITS = "f9916e8047e13f54f09c2c792f1b73393b6ae708cb8035b679de0d9ae00b5f80";
 const PDFJS = "https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/";
@@ -137,11 +137,17 @@ const COULEURS = { Couplet: "#0a3cff", Refrain: "#ff2d2d", Pont: "#f5f5f5", Titr
 let attenteApercu = 0;
 function apercuPlusTard() { clearTimeout(attenteApercu); attenteApercu = setTimeout(apercu, 250); } // pas à chaque touche
 
+const etiquete = (texte) => M.avecEtiquettes(texte, +$("par-diapo").value || 2, memoire());
+function completerEditeur() { // après un collage ou en quittant la case : écrit les étiquettes trouvées
+  const t = etiquete($("editeur").value);
+  if (t !== $("editeur").value) { $("editeur").value = t; apercu(); }
+}
+
 function apercu() {
   if (etat.courant >= 0) etat.chants[etat.courant].texte = $("editeur").value;
   const frag = document.createDocumentFragment();
   let n = 0, trop = 0;
-  for (const [etiq, diapos] of M.diaposFinales($("editeur").value, mesure, { majuscules: $("maj").checked })) {
+  for (const [etiq, diapos] of M.diaposFinales(etiquete($("editeur").value), mesure, { majuscules: $("maj").checked })) {
     for (const d of diapos) {
       n++;
       const bloc = document.createElement("div"), p = document.createElement("p"), carre = document.createElement("i"), c = document.createElement("canvas");
@@ -281,6 +287,7 @@ async function choisirModeles(fichiers) {
 }
 
 function fabriquer(texte, titre) {
+  texte = etiquete(texte);
   const pros = etat.modeles.map(deB64), modele = pros.find(M.estModele);
   if (!modele) throw new Error("Choisissez d'abord votre modèle ProPresenter (bouton en haut à droite) : un de vos chants .probundle.");
   const sections = M.diaposFinales(texte, mesure, { majuscules: $("maj").checked }).map(([e, d]) => [e || "Verse 1", d]);
@@ -332,7 +339,7 @@ const echapper = (s) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;"
 
 async function choisirConversion(f) {
   if (!f) return;
-  conv.fichier = f; conv.info = null; conv.texte = "";
+  conv.fichier = f; conv.info = null; conv.texte = ""; conv.lignes = null;
   $("conv-nom").textContent = f.name;
   attente(`Analyse de « ${f.name} »…`);
   try {
@@ -341,8 +348,11 @@ async function choisirConversion(f) {
       conv.info = r.info; conv.texte = r.texte;
     } else {
       const doc = await ouvrirPdf(f);
-      const pages = [];
-      for (let p = 1; p <= doc.numPages; p++) pages.push((await lignesPage(await doc.getPage(p))).filter(Boolean).join("\n"));
+      const pages = []; conv.lignes = [];
+      for (let p = 1; p <= doc.numPages; p++) {
+        const t = await lignesPage(await doc.getPage(p));
+        conv.lignes.push(...t, ""); pages.push(t.filter(Boolean).join("\n"));
+      }
       conv.info = { diapos: doc.numPages, pdf: true };
       conv.texte = pages.map((t, i) => t && `[Diapo ${i + 1}]\n${t}`).filter(Boolean).join("\n\n") + "\n";
     }
@@ -380,7 +390,9 @@ async function convertir(cible) {
       noter(f.name, `${base}.txt`, "→ ProPresenter (texte)");
       info("Texte téléchargé. Dans ProPresenter : Fichier › Importer › Fichier.", false, "conv-info");
     } else {
-      ajouterChant(base, null, conv.texte);
+      if (!conv.texte.trim()) throw new Error("Aucun texte dans ce fichier (images ou scan). Un PDF scanné s'ouvre depuis la page Chants.");
+      ajouterChant(base, conv.lignes, conv.lignes ? M.structurer(conv.lignes, +$("par-diapo").value || 2, memoire())
+        : M.etiqueterDiapos(M.lireStructure(conv.texte).map(([, d]) => d.join("\n")), memoire()));
       allerA("chants");
     }
   } catch (e) { info(e.message, true, "conv-info"); }
@@ -425,6 +437,8 @@ $("ouvrir").addEventListener("change", (e) => { ouvrir(e.target.files); e.target
 $("choisir-modele").addEventListener("change", (e) => { choisirModeles(e.target.files); e.target.value = ""; });
 $("choix").addEventListener("change", changerChant);
 $("editeur").addEventListener("input", apercuPlusTard);
+$("editeur").addEventListener("paste", () => setTimeout(completerEditeur));
+$("editeur").addEventListener("change", completerEditeur);
 $("par-diapo").addEventListener("change", () => { garder(); redecouper(); });
 $("taille").addEventListener("change", () => { garder(); apercu(); });
 $("maj").addEventListener("change", () => { garder(); apercu(); });
