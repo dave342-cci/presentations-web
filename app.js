@@ -1,7 +1,7 @@
 ﻿// Interface de « Présentations » (web). Le travail se fait dans ce navigateur : aucun envoi.
-import * as M from "./moteur.js?v=1.18";
+import * as M from "./moteur.js?v=1.19";
 
-const VERSION = "Version web 1.18";
+const VERSION = "Version web 1.19";
 const CREDITS = "© 2026 David Akpan · Tous droits réservés";
 const EMPREINTE_CREDITS = "f9916e8047e13f54f09c2c792f1b73393b6ae708cb8035b679de0d9ae00b5f80";
 const PDFJS = "https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/";
@@ -71,7 +71,7 @@ function choisirUtilisateur(u) {
   $("profil").innerHTML = avatar(u, "avatar mini") + `<span>${echapper(u.nom)}<br><small class="doux">Changer</small></span>`;
   etat.modeles = lire("modeles", []); afficherModele();
   const r = lire("reglages", {});
-  $("par-diapo").value = r.parDiapo || 2; $("taille").value = r.taille || forme.taille; $("maj").checked = !!r.maj;
+  $("par-diapo").value = +r.parDiapo === 4 ? 4 : 2; $("taille").value = r.taille || forme.taille; $("maj").checked = !!r.maj;
   etat.chants = []; etat.courant = -1;
   $("choix").replaceChildren(); $("editeur").value = ""; afficherBiblio();
   const gardes = Object.keys(localStorage).filter((k) => k.startsWith(cle("chant:"))).map((k) => JSON.parse(localStorage.getItem(k))).sort((a, b) => a.id - b.id);
@@ -111,13 +111,13 @@ function allerA(page) {
 // ---------- mesure et rendu, comme le modèle ProPresenter ----------
 let forme = M.MISE_EN_FORME; // cadre, police et espacements du modèle de l'utilisateur
 const nombre = (id, min, max, defaut) => Math.min(max, Math.max(min, +$(id).value || defaut));
-const parDiapo = () => Math.round(nombre("par-diapo", 1, 3, 2)), taille = () => nombre("taille", 20, 300, forme.taille);
+const parDiapo = () => +$("par-diapo").value, taille = () => nombre("taille", 20, 300, forme.taille);
 const toile = document.createElement("canvas").getContext("2d");
 const police = () => `${forme.gras ? "bold " : ""}${taille()}px ${forme.polices}`;
 const mesure = (t) => { toile.font = police(); return toile.measureText(t).width + forme.espace * t.length; };
 const pas = () => taille() * 1.117 + forme.interligne; // d'une ligne à la suivante (Helvetica et Arial : 1,117)
 const coupe = () => ({ // limites d'une diapo ; 2 % de marge : la police du Mac n'est pas exactement celle du navigateur
-  largeur: forme.l * 0.98, maxi: Math.min(3, Math.max(2, Math.floor((forme.h + forme.interligne) / pas()))),
+  largeur: forme.l * 0.98, cible: parDiapo(), maxi: Math.min(parDiapo() === 4 ? 4 : 3, Math.max(2, Math.floor((forme.h + forme.interligne) / pas()))),
 });
 
 function lignesEcran(texte, largeur = coupe().largeur) { // retour automatique si trop large, comme ProPresenter
@@ -715,7 +715,7 @@ $("fermer").addEventListener("click", fermer);
 $("editeur").addEventListener("input", apercuPlusTard);
 $("editeur").addEventListener("paste", coller);
 $("editeur").addEventListener("change", completerEditeur);
-$("par-diapo").addEventListener("change", () => { $("par-diapo").value = parDiapo(); garder(); redecouper(); });
+$("par-diapo").addEventListener("change", () => { garder(); redecouper(); });
 $("taille").addEventListener("change", () => { $("taille").value = taille(); garder(); apercu(); });
 $("maj").addEventListener("change", () => { garder(); apercu(); });
 $("defaire").addEventListener("click", defaire);

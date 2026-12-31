@@ -629,7 +629,7 @@ export function sansLigneSeule(diapos, maxi = 3) {
   return d.map((x) => x.join("\n"));
 }
 
-export function diaposFinales(texte, mesure, { maxi = 3, majuscules = false, largeur = LARGEUR_SURE } = {}) {
+export function diaposFinales(texte, mesure, { maxi = 3, cible = 2, majuscules = false, largeur = LARGEUR_SURE } = {}) { // cible : lignes voulues par diapo, maxi : ce qui tient
   const parties = [];
   for (const [etiq, diapos] of lireStructure(texte)) {
     let sortie = [];
@@ -637,14 +637,14 @@ export function diaposFinales(texte, mesure, { maxi = 3, majuscules = false, lar
       const lignes = dia.split("\n").filter((l) => !INDICATION.test(l.trim()) && /[\p{L}\p{N}_]/u.test(l)).map(nettoyer).filter(Boolean);
       const morceaux = lignes.map((l) => couperJoliment(l, mesure, largeur));
       if (!morceaux.length) continue;
-      if (morceaux.reduce((s, m) => s + m.length, 0) <= Math.min(2, maxi)) { sortie.push(morceaux.flat().join("\n")); continue; }
+      if (morceaux.reduce((s, m) => s + m.length, 0) <= Math.min(cible, maxi)) { sortie.push(morceaux.flat().join("\n")); continue; }
       const paquets = [];
       for (const ms of morceaux) {
         if (ms.length > maxi) {
           const p = []; for (let k = 0; k < ms.length; k += 2) p.push(ms.slice(k, k + 2));
           if (maxi > 2 && p.at(-1).length === 1) { const seul = p.pop(); p[p.length - 1] = p.at(-1).concat(seul); }
           paquets.push(...p);
-        } else if (paquets.length && paquets.at(-1).length + ms.length <= 2) paquets[paquets.length - 1] = paquets.at(-1).concat(ms);
+        } else if (paquets.length && paquets.at(-1).length + ms.length <= Math.min(cible, maxi)) paquets[paquets.length - 1] = paquets.at(-1).concat(ms);
         else paquets.push([...ms]);
       }
       sortie.push(...paquets.map((p) => p.join("\n")));
