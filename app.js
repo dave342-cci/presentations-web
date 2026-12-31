@@ -1,7 +1,7 @@
 ﻿// Interface de « Présentations » (web). Le travail se fait dans ce navigateur : aucun envoi.
-import * as M from "./moteur.js?v=1.21";
+import * as M from "./moteur.js?v=1.22";
 
-const VERSION = "Version web 1.21";
+const VERSION = "Version web 1.22";
 const CREDITS = "© 2026 David Akpan · Tous droits réservés";
 const EMPREINTE_CREDITS = "f9916e8047e13f54f09c2c792f1b73393b6ae708cb8035b679de0d9ae00b5f80";
 const PDFJS = "https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/";
@@ -76,9 +76,10 @@ function choisirUtilisateur(u) {
   etat.chants = []; etat.courant = -1;
   $("choix").replaceChildren(); $("editeur").value = ""; afficherBiblio();
   const gardes = Object.keys(localStorage).filter((k) => k.startsWith(cle("chant:"))).map((k) => JSON.parse(localStorage.getItem(k))).sort((a, b) => a.id - b.id);
-  gardes.forEach(placer);
+  gardes.forEach(placer); const jamaisRelus = gardes.some((c) => c.relu === undefined); // ouverts avant l'arrivée du correcteur
   if (gardes.length) changerChant(); else apercu();
   info(`Bonjour ${u.nom} ! ` + (gardes.length ? `Vos chants pas encore exportés sont revenus (${gardes.length}) : continuez où vous en étiez.` : "① Ouvrez un ou plusieurs chants (PDF ou Word). Tout reste sur cet appareil."));
+  if (jamaisRelus) relireTout(gardes.filter((c) => c.relu === undefined));
 }
 
 // ---------- chants ouverts : gardés sur cet appareil jusqu'à leur export, recharger la page ne perd rien ----------
@@ -123,13 +124,16 @@ const coupe = () => ({ // limites d'une diapo ; 2 % de marge : la police du Mac 
   largeur: forme.l * 0.98, cible: parDiapo(), maxi: Math.min(parDiapo() === 4 ? 4 : 3, Math.max(2, Math.floor((forme.h + forme.interligne) / pas()))),
 });
 
-const TAILLE_MINI = 90; // plus petit, illisible de loin : une ligne encore trop longue est alors coupée
+const TAILLE_MINI = 80; // plus petit, illisible de loin : une ligne encore trop longue est alors coupée
 function ajusterTaille(texte) { // 4 lignes chantées sur 5 tiennent sans être coupées (une seule très longue ne rapetisse pas tout le chant), et 4 lignes dans la hauteur
   reduite = Infinity;
   if (parDiapo() !== 4) return;
-  const t = taille(), lignes = M.lireStructure(texte).filter(([e]) => e !== "Titre").flatMap(([, ds]) => ds.join("\n").split("\n"));
-  const largeurs = lignes.map((l) => l.trim()).filter(Boolean).map((l) => { const lettres = forme.espace * l.length; return t * (coupe().largeur - lettres) / (mesure(l) - lettres); }).sort((a, b) => a - b);
-  reduite = Math.max(TAILLE_MINI, Math.floor(Math.min(largeurs[Math.floor(largeurs.length / 5)] ?? Infinity, ((forme.h + forme.interligne) / 4 - forme.interligne) / 1.117)));
+  const t = taille(), parties = M.lireStructure(texte).filter(([e]) => e !== "Titre").map(([, ds]) => ds);
+  const enLigne = (v) => v.flatMap((ds) => ds.join("\n").split("\n")).map((l) => l.trim()).filter(Boolean);
+  const pour = (l) => { const lettres = forme.espace * l.length; return t * (coupe().largeur - lettres) / (mesure(l) - lettres); }; // taille où cette ligne tient
+  const chantees = enLigne(parties), jointes = enLigne(parties.map((ds) => M.cinqLignes(ds, mesure, Infinity))).filter((l) => !chantees.includes(l)); // 5 lignes ramenées à 4
+  const tailles = chantees.map(pour).sort((a, b) => a - b);
+  reduite = Math.max(TAILLE_MINI, Math.floor(Math.min(tailles[Math.floor(tailles.length / 5)] ?? Infinity, ...jointes.map(pour).filter((x) => x >= TAILLE_MINI), ((forme.h + forme.interligne) / 4 - forme.interligne) / 1.117)));
 }
 
 function lignesEcran(texte, largeur = coupe().largeur) { // retour automatique si trop large, comme ProPresenter
@@ -544,9 +548,9 @@ async function relire(texte) { // -> { texte, relu (message), historique (texte 
   return { texte: neuf, relu, historique: neuf === texte ? [] : [[texte, false]] };
 }
 
-async function relireTout() { // case cochée : les chants déjà ouverts aussi
+async function relireTout(chants = etat.chants) { // case cochée : les chants déjà ouverts aussi
   relever();
-  for (const c of [...etat.chants]) {
+  for (const c of [...chants]) {
     const avant = c.texte, r = await relire(avant);
     if (c.texte !== avant) continue; // modifié pendant le chargement du dictionnaire
     c.relu = r.relu;

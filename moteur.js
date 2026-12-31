@@ -635,9 +635,13 @@ function aUneLettre(mot, mots) { // une lettre en trop, oubliée, fausse, ou deu
   return [...r].filter((x) => mots.has(x));
 }
 
+const COURANTS = new Set("après été être même tête tempête péché péchés grâce âme".split(" ")); // préférés quand plusieurs accents sont possibles
 // Corrige seulement les mots absents du dictionnaire qui n'ont qu'une correction possible ; les autres sont signalés (doutes).
 export function corriger(texte, mots) { // -> { texte, corriges: [« faux → juste »], doutes: [mot] }
   texte = texte.normalize("NFC"); // certains PDF écrivent « é » en deux caractères
+  const origine = texte, repares = [];
+  texte = horsEtiquettes(texte, (l) => l.replace(/(?<![\p{L}'’])([ldjmnscLDJMNSC]|[Qq]u|QU|[Qq]uoiqu|QUOIQU|[Ll]orsqu|LORSQU|[Pp]uisqu|PUISQU|[Jj]usqu|JUSQU|[tT](?! (?:il|elle|on|IL|ELLE|ON)[sS]?(?!\p{L}))) (?=[yY] |[aeiouyhàâéèêëîïôûœAEIOUYHÀÂÉÈÊËÎÏÔÛŒ]\p{L})(\p{L}+)/gu,
+    (tout, a, b) => { repares.push(`${tout} → ${a}'${b}`); return `${a}'${b}`; })); // « l univers »
   const connu = (m) => mots.has(m) || mots.has(m.replace(/œ/g, "oe")) || NOMS_PROPRES.get(sansAccents(m))?.toLowerCase() === m || /(.)\1\1/u.test(m);
   const avis = new Map(); let vus = 0, etrangers = 0;
   for (const mot of new Set(texte.replace(/^\s*\[.+\]\s*$/gm, "").match(/\p{L}+(?![\p{L}'’])/gu) || [])) {
@@ -646,17 +650,24 @@ export function corriger(texte, mots) { // -> { texte, corriges: [« faux → ju
     vus++;
     if (connu(m)) continue;
     let choix = accentsPossibles(m, mots);
+    const debut = choix.length ? null : texte.match(new RegExp(`(?<![\\p{L}'’])(\\p{L}{1,4}) ${mot}(?!\\p{L})`, "u"))?.[1]; // « lu miere »
+    const entier = debut ? accentsPossibles(debut.toLowerCase() + m, mots) : [];
+    if (entier.length === 1 && entier[0].length > 5) {
+      const juste = debut === debut.toUpperCase() && mot === mot.toUpperCase() ? entier[0].toUpperCase() : debut[0] + entier[0].slice(1);
+      texte = texte.replaceAll(`${debut} ${mot}`, juste); repares.push(`${debut} ${mot} → ${juste}`); continue;
+    }
+    if (choix.length > 1) choix = choix.filter((x) => COURANTS.has(x));
     if (!choix.length) {
       etrangers++;
       if (mot === m && m.length > 5) choix = aUneLettre(m, mots); // majuscule : peut-être un nom propre, on n'y touche pas
     }
     avis.set(mot, choix.length === 1 ? (mot === m ? choix[0] : mot === mot.toUpperCase() ? choix[0].toUpperCase() : choix[0][0].toUpperCase() + choix[0].slice(1)) : null);
   }
-  if (etrangers > vus * 0.2) return { texte, corriges: [], doutes: [] }; // chant dans une autre langue
+  if (etrangers > vus * 0.2) return { texte: origine, corriges: [], doutes: [] }; // chant dans une autre langue
   const sur = [...avis].filter(([, j]) => j);
   return {
     texte: horsEtiquettes(texte, (l) => l.replace(/\p{L}+(?![\p{L}'’])/gu, (m) => avis.get(m) || m)),
-    corriges: sur.map(([f, j]) => `${f} → ${j}`), doutes: [...avis].filter(([, j]) => !j).map(([f]) => f),
+    corriges: [...new Set(repares), ...sur.map(([f, j]) => `${f} → ${j}`)], doutes: [...avis].filter(([, j]) => !j).map(([f]) => f),
   };
 }
 
@@ -681,15 +692,35 @@ export function sansLigneSeule(diapos, maxi = 3) {
   return d.map((x) => x.join("\n"));
 }
 
+const LIAISON = /(?<!\p{L})(que|qui|sur|sous|de|des|du|et|ou|où|à|au|aux|le|la|les|un|une|dans|par|pour|avec|sans|en|je|tu|il|mon|ton|son|ma|ta|sa|mes|tes|ses|ce|cette)$/u; // la phrase continue à la ligne suivante
+const suite = (l) => /\p{Ll}/u.test(l) ? l.replace(/^\p{L}+/u, (m) => NOMS_PROPRES.has(sansAccents(m.toLowerCase())) || /^(T(u|oi|on|a|es|e)|Il|Lui|Roi)$/.test(m) ? m : m[0].toLowerCase() + m.slice(1)) : l;
+// Mode 4 lignes : une 5e ligne seule -> deux lignes courtes voisines n'en font qu'une, sinon 2 + 3 (une phrase de 2 lignes reste entière).
+export function cinqLignes(diapos, mesure, largeur) {
+  const r = [];
+  for (const dia of diapos) {
+    const l = dia.split("\n"), avant = r.at(-1)?.split("\n") || [];
+    if (l.length > 1 || avant.length !== 4) { r.push(dia); continue; }
+    const cinq = [...avant, ...l], jointe = (i) => `${cinq[i]} ${suite(cinq[i + 1])}`, continue_ = (l) => +LIAISON.test(l.toLowerCase());
+    const i = [3, 2, 1, 0].filter((k) => mesure(jointe(k)) <= largeur && !continue_(jointe(k))).sort((a, b) => continue_(cinq[b]) - continue_(cinq[a]) || mesure(jointe(a)) - mesure(jointe(b)))[0];
+    if (i !== undefined) r[r.length - 1] = [...cinq.slice(0, i), jointe(i), ...cinq.slice(i + 2)].join("\n");
+    else r.splice(-1, 1, cinq.slice(0, 2).join("\n"), cinq.slice(2).join("\n"));
+  }
+  return r;
+}
+
 export function diaposFinales(texte, mesure, { maxi = 3, cible = 2, majuscules = false, largeur = LARGEUR_SURE } = {}) { // cible : lignes voulues par diapo, maxi : ce qui tient
   const parties = [];
   for (const [etiq, diapos] of lireStructure(texte)) {
     let sortie = [];
-    for (const dia of diapos) {
+    for (const dia of cible === 4 && maxi === 4 ? cinqLignes(diapos, mesure, largeur) : diapos) {
       const lignes = dia.split("\n").filter((l) => !INDICATION.test(l.trim()) && /[\p{L}\p{N}_]/u.test(l)).map(nettoyer).filter(Boolean);
       const morceaux = lignes.map((l) => couperJoliment(l, mesure, largeur));
       if (!morceaux.length) continue;
       if (morceaux.reduce((s, m) => s + m.length, 0) <= Math.min(cible, maxi)) { sortie.push(morceaux.flat().join("\n")); continue; }
+      if (cible === 4 && maxi === 4) { // trop pour une diapo : deux moitiés proches, sans séparer une ligne chantée
+        const n = (v) => v.reduce((s, m) => s + m.length, 0), coupes = morceaux.map((_, k) => [morceaux.slice(0, k), morceaux.slice(k)]).filter(([a, b]) => a.length && n(a) <= 4 && n(b) <= 4);
+        if (coupes.length) { sortie.push(...coupes.sort((x, y) => Math.abs(n(x[0]) - n(x[1])) - Math.abs(n(y[0]) - n(y[1])))[0].map((p) => p.flat().join("\n"))); continue; }
+      }
       const paquets = [];
       for (const ms of morceaux) {
         if (ms.length > maxi) {
