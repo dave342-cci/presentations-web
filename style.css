@@ -1,7 +1,7 @@
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 :root { color-scheme: dark; --fond: #1c1c1e; --menu: #252528; --carte: #2c2c2e; --bord: #3a3a3c; --texte: #e5e5ea; --doux: #8e8e93; --bleu: #0a84ff; }
-body.rose { --fond: #ffd6e7; --menu: #ff9ec7; --carte: #ffe8f1; --bord: #f27aae; --texte: #5a0a30; --doux: #a3366a; }
+body.rose { color-scheme: light; --fond: #ffd6e7; --menu: #ff9ec7; --carte: #ffe8f1; --bord: #f27aae; --texte: #5a0a30; --doux: #a3366a; }
 body.rose h1, body.rose .logo strong, body.rose #qui h2 { color: #8a0f4c; }
 body.rose button:not(.primaire):not(.onglet):not(.profil), body.rose .bouton:not(.primaire) { background: #ffb3d1; border-color: #f27aae; color: #5a0a30; }
 body.rose .onglet, body.rose .profil { color: #5a0a30; }
@@ -34,6 +34,7 @@ button, .bouton { background: #3a3a3c; border: 1px solid #48484a; border-radius:
 button:hover, .bouton:hover { background: #48484a; }
 button:active, .bouton:active { transform: scale(.97); }
 .primaire { background: var(--bleu); border-color: var(--bleu); font-weight: 600; }
+body.clair .primaire, body.clair .onglet.actif { color: #1c1c1e; }
 .primaire:hover { background: var(--bleu); filter: brightness(1.15); }
 button:focus-visible, .bouton:focus-within, select:focus, input:focus, textarea:focus { outline: 2px solid var(--bleu); outline-offset: 1px; }
 select, input[type=number], input[type=search] { background: var(--carte); color: var(--texte); border: 1px solid var(--bord); border-radius: 7px; padding: 6px 8px; font: inherit; }

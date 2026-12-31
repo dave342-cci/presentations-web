@@ -1,7 +1,7 @@
 ﻿// Interface de « Présentations » (web). Le travail se fait dans ce navigateur : aucun envoi.
-import * as M from "./moteur.js?v=1.22";
+import * as M from "./moteur.js?v=1.23";
 
-const VERSION = "Version web 1.22";
+const VERSION = "Version web 1.23";
 const CREDITS = "© 2026 David Akpan · Tous droits réservés";
 const EMPREINTE_CREDITS = "f9916e8047e13f54f09c2c792f1b73393b6ae708cb8035b679de0d9ae00b5f80";
 const PDFJS = "https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/";
@@ -69,17 +69,24 @@ function choisirUtilisateur(u) {
   moi = u; sessionStorage.setItem("profil", u.nom); // recharger la page garde le même utilisateur
   document.body.style.setProperty("--bleu", u.couleur); // couleur de l'utilisateur partout
   document.body.classList.toggle("rose", u.nom === "Céline");
+  const [rouge, vert, bleu] = u.couleur.match(/\w\w/g).map((x) => parseInt(x, 16));
+  document.body.classList.toggle("clair", rouge * 0.299 + vert * 0.587 + bleu * 0.114 > 140); // jaune, vert, orange : texte noir sur les boutons
   $("profil").innerHTML = avatar(u, "avatar mini") + `<span>${echapper(u.nom)}<br><small class="doux">Changer</small></span>`;
-  etat.modeles = lire("modeles", []); afficherModele();
+  etat.modeles = lire("modeles", []); etat.pretePar = "";
+  if (!etat.modeles.length) for (const autre of UTILISATEURS) { // pas encore de modèle : celui d'un autre profil de cet appareil, sinon rien ne s'exporte
+    const m = JSON.parse(localStorage.getItem(`${autre.nom}:modeles`) || "[]");
+    if (m.length) { etat.modeles = m; etat.pretePar = autre.nom; break; }
+  }
+  afficherModele();
   const r = lire("reglages", {});
   $("par-diapo").value = +r.parDiapo === 4 ? 4 : 2; $("taille").value = r.taille || forme.taille; $("maj").checked = !!r.maj; $("sans-maj").checked = !!r.sansMaj; $("ortho").checked = r.ortho !== false;
   etat.chants = []; etat.courant = -1;
-  $("choix").replaceChildren(); $("editeur").value = ""; afficherBiblio();
+  $("choix").replaceChildren(); $("editeur").value = ""; $("biblio-recherche").value = ""; afficherBiblio();
   const gardes = Object.keys(localStorage).filter((k) => k.startsWith(cle("chant:"))).map((k) => JSON.parse(localStorage.getItem(k))).sort((a, b) => a.id - b.id);
-  gardes.forEach(placer); const jamaisRelus = gardes.some((c) => c.relu === undefined); // ouverts avant l'arrivée du correcteur
+  gardes.forEach(placer); const aRelire = gardes.filter((c) => c.regles !== REGLES); // ouverts avant ce correcteur
   if (gardes.length) changerChant(); else apercu();
   info(`Bonjour ${u.nom} ! ` + (gardes.length ? `Vos chants pas encore exportés sont revenus (${gardes.length}) : continuez où vous en étiez.` : "① Ouvrez un ou plusieurs chants (PDF ou Word). Tout reste sur cet appareil."));
-  if (jamaisRelus) relireTout(gardes.filter((c) => c.relu === undefined));
+  if (aRelire.length) relireTout(aRelire);
 }
 
 // ---------- chants ouverts : gardés sur cet appareil jusqu'à leur export, recharger la page ne perd rien ----------
@@ -193,7 +200,8 @@ function coller(ev) {
     if (!colle.trim() || /^\s*\[.+\]\s*$/m.test(colle)) return completerEditeur();
     const texte = etiquete(colle); // tout le texte est neuf : un nouveau chant
     $("editeur").value = avant;
-    const r = await relire(texte);
+    const u = moi, r = await relire(texte);
+    if (moi !== u) return; // profil changé entre-temps
     ajouterChant({ nom: titreDe(r.texte) || nomPropre(M.lireStructure(r.texte)[0][1][0]) || "Chant", ...r, reprises: reprisesDe(colle.split("\n")) });
     info("Texte collé." + r.relu + " Si vous avez le PDF ou le Word, ouvrez-le plutôt avec « ① Ouvrir des chants… » : le titre et les parties y sont mieux reconnus.");
   });
@@ -528,6 +536,7 @@ function fermer() {
 }
 
 // ---------- majuscules et fautes : à l'ouverture, au collage, ou en cochant la case ----------
+const REGLES = 2; // à augmenter quand le correcteur apprend de nouvelles règles : les chants en cours sont relus
 let mots = null;
 async function relire(texte) { // -> { texte, relu (message), historique (texte d'avant) }
   let neuf = $("sans-maj").checked ? M.sansMajuscules(texte) : texte, relu = "";
@@ -545,16 +554,18 @@ async function relire(texte) { // -> { texte, relu (message), historique (texte 
       if (r.doutes.length) relu += ` Mots à vérifier : ${liste(r.doutes)}.`;
     } catch { relu = " Correcteur indisponible : il lui faut internet."; }
   }
-  return { texte: neuf, relu, historique: neuf === texte ? [] : [[texte, false]] };
+  return { texte: neuf, relu, regles: REGLES, historique: neuf === texte ? [] : [[texte, false]] };
 }
 
 async function relireTout(chants = etat.chants) { // case cochée : les chants déjà ouverts aussi
   relever();
+  const u = moi;
   for (const c of [...chants]) {
     const avant = c.texte, r = await relire(avant);
+    if (moi !== u) return; // profil changé entre-temps : ne rien écrire chez l'autre
     if (c.texte !== avant) continue; // modifié pendant le chargement du dictionnaire
-    c.relu = r.relu;
-    if (r.texte === avant) continue;
+    c.relu = r.relu; c.regles = r.regles;
+    if (r.texte === avant) { garderChant(c); continue; }
     (c.historique ??= []).push([avant, !!c.manuel]);
     if (c.depart === avant) c.depart = r.texte;
     c.texte = r.texte; c.exporte = false; garderChant(c);
@@ -582,7 +593,7 @@ const deB64 = (s) => atob(s);
 function afficherModele() {
   const modele = etat.modeles.map(deB64).find(M.estModele);
   forme = modele ? M.miseEnForme(modele) : M.MISE_EN_FORME;
-  $("etat-modele").textContent = etat.modeles.length ? `Modèle prêt (${etat.modeles.length} fichier${etat.modeles.length > 1 ? "s" : ""})` : "Aucun modèle : choisissez un de vos chants .probundle";
+  $("etat-modele").textContent = etat.modeles.length ? etat.pretePar ? `Modèle de ${etat.pretePar} (choisissez le vôtre pour changer)` : `Modèle prêt (${etat.modeles.length} fichier${etat.modeles.length > 1 ? "s" : ""})` : "Aucun modèle : choisissez un de vos chants .probundle";
 }
 async function choisirModeles(fichiers) {
   const pros = [], mem = memoire(), avant = mem.length;
@@ -604,7 +615,7 @@ async function choisirModeles(fichiers) {
   const appris = mem.length > avant ? ` ${mem.length - avant} parties de chants apprises : rouvrez vos PDF pour en profiter.` : "";
   if (!pros.length) return info(appris.trim() || "Rien de nouveau à apprendre dans ce fichier.");
   if (!pros.some(M.estModele)) return info("Aucun de ces fichiers ne peut servir de modèle (il faut un chant ProPresenter avec du texte).", true);
-  etat.modeles = pros.map((p) => btoa(p));
+  etat.modeles = pros.map((p) => btoa(p)); etat.pretePar = "";
   const garde = ecrire("modeles", etat.modeles);
   afficherModele();
   $("taille").value = forme.taille; garder(); apercu();
@@ -647,8 +658,9 @@ function exporter() {
 async function exporterTous() {
   apercu();
   if (!etat.chants.length) return info("Ouvrez d'abord un ou plusieurs chants (vous pouvez en sélectionner plusieurs d'un coup).", true);
-  let faits = 0; const erreurs = [];
+  let faits = 0; const erreurs = [], u = moi;
   for (const c of [...etat.chants]) {
+    if (moi !== u) return; // profil changé entre-temps
     try { creerFichier(c); faits++; await new Promise((r) => setTimeout(r, 400)); }
     catch (e) { erreurs.push(`${c.nom} : ${e.message}`); }
   }

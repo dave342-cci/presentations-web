@@ -497,6 +497,23 @@ function contientTitre(titre, bloc) { // au moins 3 mots du titre à la suite, e
   return t.some((_, i) => i + k <= t.length && b.includes(` ${t.slice(i, i + k).join(" ")} `));
 }
 
+// Chaque partie écrite une seule fois (rien ne se répète) : le refrain est la 2e partie, ou deux strophes voisines qui finissent par le titre ; la dernière est le pont.
+// Règle mesurée sur 67 vrais chants. Renvoie { indice du bloc: sorte }.
+function devinerParties(blocs, titre) {
+  const debut = titre ? 1 : 0, n = blocs.length - debut, r = {};
+  if (n < 3) return r;
+  const t = titre ? normaliser(blocs[0]) : "", places = blocs.map((_, i) => i).filter((i) => i > debut);
+  const citent = t.includes(" ") ? places.filter((i) => ` ${normaliser(blocs[i])} `.includes(` ${t} `)) : [];
+  const finit = (i) => normaliser(blocs[i].split("\n").at(-1)) === t;
+  const paire = citent.find((i) => citent.includes(i + 1) && finit(i) && finit(i + 1)); // refrain en deux strophes, qui finissent par le titre
+  if (paire && n > 3) return { [paire]: "Refrain", [paire + 1]: "Refrain" };
+  if (n > 8) return r; // strophes trop morcelées pour deviner
+  const refrain = debut + 1;
+  r[refrain] = "Refrain";
+  if (n > 3 && refrain < blocs.length - 1) r[blocs.length - 1] = "Pont";
+  return r;
+}
+
 export function etiqueter(blocs, memoire = []) {
   const n = blocs.length, famille = [...Array(n).keys()];
   for (let i = 0; i < n; i++) for (let j = 0; j < i; j++)
@@ -515,6 +532,8 @@ export function etiqueter(blocs, memoire = []) {
   if (toutes.length && (toutes.length === 1 || occ[toutes[0]] > occ[toutes[1]] || !Object.values(connu).includes("Refrain")))
     connu[toutes[0]] = "Refrain"; // la partie la plus chantée de CE chant
   if (titre) for (const f of toutes) if (f !== ouverture && contientTitre(blocs[0], blocs[f])) connu[f] = "Refrain"; // une partie répétée qui cite le titre
+  if (!toutes.length && !Object.values(connu).includes("Refrain"))
+    for (const [i, s] of Object.entries(devinerParties(blocs, titre))) connu[famille[i]] ??= s;
   const refrains = [...Array(n).keys()].filter((i) => connu[famille[i]] === "Refrain");
   let pontPris = false;
   for (const f of toutes) {
@@ -665,10 +684,47 @@ export function corriger(texte, mots) { // -> { texte, corriges: [« faux → ju
   }
   if (etrangers > vus * 0.2) return { texte: origine, corriges: [], doutes: [] }; // chant dans une autre langue
   const sur = [...avis].filter(([, j]) => j);
+  const accords = accorder(horsEtiquettes(texte, (l) => l.replace(/\p{L}+(?![\p{L}'’])/gu, (m) => avis.get(m) || m)), mots);
   return {
-    texte: horsEtiquettes(texte, (l) => l.replace(/\p{L}+(?![\p{L}'’])/gu, (m) => avis.get(m) || m)),
-    corriges: [...new Set(repares), ...sur.map(([f, j]) => `${f} → ${j}`)], doutes: [...avis].filter(([, j]) => !j).map(([f]) => f),
+    texte: accords.texte,
+    corriges: [...new Set(repares), ...sur.map(([f, j]) => `${f} → ${j}`), ...accords.corriges], doutes: [...avis].filter(([, j]) => !j).map(([f]) => f),
   };
+}
+
+// Accords et confusions dont la correction ne fait aucun doute ; le reste (participes accordés, futur ou conditionnel…) n'est pas touché.
+const AVOIR = "ai|as|aies?|ait|avons|avez|ont|avais|avait|avions|aviez|avaient|aura|auras|aurai|aurons|aurez|auront";
+const PRONOMS = "(?:(?:ne|me|te|se|nous|vous|le|la|les|lui|leur|y|en) |[nmtsl]['’])";
+const PAS_PLURIEL = new Set("bien tout même mille plus moins trop".split(" ")), PAS_VERBE = new Set("même comme entre encore contre toute seule autre une notre votre elle être faire dire vivre mettre rendre prendre".split(" "));
+const TU = { est: "es", a: "as", ai: "as", ais: "aies", ait: "aies", peut: "peux", veut: "veux", fait: "fais", dit: "dis", vient: "viens", tient: "tiens", voit: "vois", sait: "sais", soit: "sois", va: "vas", vit: "vis", met: "mets", prend: "prends", rend: "rends", reçoit: "reçois", connaît: "connais", était: "étais", avait: "avais" };
+const JE = { peut: "peux", veut: "veux", vient: "viens", tient: "tiens", voit: "vois", sait: "sais", soit: "sois", croit: "crois", dit: "dis", met: "mets", prend: "prends", rend: "rends", reçoit: "reçois", était: "étais", avait: "avais" };
+export function accorder(texte, mots) { // -> { texte, corriges }
+  const corriges = [], a = (m) => mots.has(m) || mots.has(m.replace(/œ/g, "oe"));
+  const casse = (m, j) => m === m.toUpperCase() ? j.toUpperCase() : m[0] === m[0].toUpperCase() ? j[0].toUpperCase() + j.slice(1) : j;
+  // motif : (contexte)(mot) ; f(mot en minuscules) -> mot juste, ou rien
+  const regle = (motif, f) => { texte = texte.replace(new RegExp(`(?<![\\p{L}'’-])(${motif[0]})(${motif[1]})(?![\\p{L}'’-])`, "giu"), (tout, avant, mot) => {
+    const j = f(mot.toLowerCase());
+    if (!j || j === mot.toLowerCase()) return tout;
+    const neuf = avant + casse(mot === "A" && /\p{Ll}/u.test(avant) ? "a" : mot, j);
+    corriges.push(`${tout} → ${neuf}`.replace(/\n/g, " ")); return neuf;
+  }); };
+  const pluriel = (m) => { if (m.length < 3 || /[sxz]$/.test(m) || PAS_PLURIEL.has(m)) return; const p = [m + "s", m + "x", m.replace(/al$/, "aux")].filter((x) => x !== m && a(x)); return a(m) && p.length === 1 ? p[0] : null; };
+  regle(["(?:des|mes|tes|ses|nos|vos|ces|toutes|plusieurs|(?:tous|toutes|sur|sous|dans|devant|vers|entre|contre|parmi) les) ", "\\p{L}+"], pluriel); // « les » seul peut être un pronom : « je les aime »
+  const sansSujet = "(?<!(?:as|es|a|vas|peux|veux|auras|seras|avais|étais|suis|ai|puis|dois) )"; // « as tu fait »
+  regle([`${sansSujet}tu ${PRONOMS}{0,2}`, "\\p{L}+"], (m) => TU[m] || (m.length > 3 && !PAS_VERBE.has(m) && /(?:e|ra)$/.test(m) && a(m) && a(m + "s") ? m + "s" : null));
+  regle([`${sansSujet}(?:je ${PRONOMS}{0,2}|j['’])`, "\\p{L}+"], (m) => JE[m] || (m.length > 4 && /[^èéê]es$/.test(m) && a(m.slice(0, -1)) ? m.slice(0, -1) : null));
+  regle(["(?:il|elle|on) (?:ne |n['’])?", "es|sois"], (m) => m === "es" ? "est" : "soit");
+  regle(["qu['’](?:il|elle|on) (?:n['’]|l['’])?", "ais?|aies?"], () => "ait");
+  regle(["que (?:mon|ton|son|ma|ta|sa|notre|votre|le|la) \\p{L}+ ", "sois"], () => "soit");
+  const participe = (m) => ({ dis: "dit", fais: "fait", écris: "écrit" })[m] || (m.length > 4 && /er$/.test(m) && a(m.replace(/er$/, "é")) ? m.replace(/er$/, "é") : null);
+  regle([`(?:(?:${AVOIR})|(?:il|elle|on|qui|nous|vous|dieu|jésus) a|[jmtln]['’](?:ai|as?|avais|avait)) (?:tout |tant |déjà |jamais |toujours |pas )?`, "\\p{L}+"], participe);
+  regle(["(?:pour|sans|de|à|viens|venons|veux|voulons|peux|pouvons) (?:(?:me|te|se|nous|vous) |[mts]['’])", "\\p{L}+é"], (m) => a(m + "r") ? m + "r" : a(m.slice(0, -1) + "er") ? m.slice(0, -1) + "er" : null);
+  regle(["(?:veux|voulons|peux|pouvons) ", "\\p{L}+é"], (m) => a(m.slice(0, -1) + "er") ? m.slice(0, -1) + "er" : null);
+  regle(["(?:là|ciel|cieux|jour|lieu|moment|monde|endroit|terre|heure|maison|pays|partout),?(?: |\\n)|d['’]", "ou(?= (?:je|tu|il|elle|on|nous|vous|ils|elles|j['’]))"], () => "où");
+  regle(["d['’]", "ou"], () => "où");
+  regle(["", "a(?= (?:jamais|toi|moi|lui|nous|vous|genoux|travers|nouveau)(?!\\p{L}))"], () => "à");
+  regle(["(?:gloire|grâce|honneur|louanges?|merci|face|jusqu['’]) ?", "a"], () => "à");
+  regle(["", "se(?= (?:monde|jour|dieu|roi|nom|lieu|qui|que)(?!\\p{L}))"], () => "ce");
+  return { texte, corriges: [...new Set(corriges)] };
 }
 
 const INDICATION = /^\((instru[\p{L}\p{N}_]*|bis|x ?\d+|\d+ ?x)\)$/iu;
