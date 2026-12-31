@@ -1,7 +1,7 @@
 ﻿// Interface de « Présentations » (web). Le travail se fait dans ce navigateur : aucun envoi.
-import * as M from "./moteur.js?v=1.20";
+import * as M from "./moteur.js?v=1.21";
 
-const VERSION = "Version web 1.20";
+const VERSION = "Version web 1.21";
 const CREDITS = "© 2026 David Akpan · Tous droits réservés";
 const EMPREINTE_CREDITS = "f9916e8047e13f54f09c2c792f1b73393b6ae708cb8035b679de0d9ae00b5f80";
 const PDFJS = "https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/";
@@ -112,7 +112,9 @@ function allerA(page) {
 // ---------- mesure et rendu, comme le modèle ProPresenter ----------
 let forme = M.MISE_EN_FORME; // cadre, police et espacements du modèle de l'utilisateur
 const nombre = (id, min, max, defaut) => Math.min(max, Math.max(min, +$(id).value || defaut));
-const parDiapo = () => +$("par-diapo").value, taille = () => nombre("taille", 20, 300, forme.taille);
+const parDiapo = () => +$("par-diapo").value, tailleChoisie = () => nombre("taille", 20, 300, forme.taille);
+let reduite = Infinity; // 4 lignes par diapo : plus grande taille qui les fait tenir, pour le chant en cours
+const taille = () => Math.min(tailleChoisie(), reduite);
 const toile = document.createElement("canvas").getContext("2d");
 const police = () => `${forme.gras ? "bold " : ""}${taille()}px ${forme.polices}`;
 const mesure = (t) => { toile.font = police(); return toile.measureText(t).width + forme.espace * t.length; };
@@ -120,6 +122,15 @@ const pas = () => taille() * 1.117 + forme.interligne; // d'une ligne à la suiv
 const coupe = () => ({ // limites d'une diapo ; 2 % de marge : la police du Mac n'est pas exactement celle du navigateur
   largeur: forme.l * 0.98, cible: parDiapo(), maxi: Math.min(parDiapo() === 4 ? 4 : 3, Math.max(2, Math.floor((forme.h + forme.interligne) / pas()))),
 });
+
+const TAILLE_MINI = 90; // plus petit, illisible de loin : une ligne encore trop longue est alors coupée
+function ajusterTaille(texte) { // 4 lignes chantées sur 5 tiennent sans être coupées (une seule très longue ne rapetisse pas tout le chant), et 4 lignes dans la hauteur
+  reduite = Infinity;
+  if (parDiapo() !== 4) return;
+  const t = taille(), lignes = M.lireStructure(texte).filter(([e]) => e !== "Titre").flatMap(([, ds]) => ds.join("\n").split("\n"));
+  const largeurs = lignes.map((l) => l.trim()).filter(Boolean).map((l) => { const lettres = forme.espace * l.length; return t * (coupe().largeur - lettres) / (mesure(l) - lettres); }).sort((a, b) => a - b);
+  reduite = Math.max(TAILLE_MINI, Math.floor(Math.min(largeurs[Math.floor(largeurs.length / 5)] ?? Infinity, ((forme.h + forme.interligne) / 4 - forme.interligne) / 1.117)));
+}
 
 function lignesEcran(texte, largeur = coupe().largeur) { // retour automatique si trop large, comme ProPresenter
   const lignes = [];
@@ -159,8 +170,9 @@ const couperSiTrop = (t) => lignesEcran(t).length > coupe().maxi ? M.diaposFinal
 
 // Sections affichées et exportées. Chant modifié diapo par diapo (manuel) : ses diapos restent telles quelles, sauf celles qui dépassent.
 function sectionsDe(texte, manuel) {
-  if (!manuel) return M.diaposFinales(etiquete(texte), mesure, { ...coupe(), majuscules: $("maj").checked });
-  return M.lireStructure(etiquete(texte)).map(([e, ds]) => {
+  texte = etiquete(texte); ajusterTaille(texte);
+  if (!manuel) return M.diaposFinales(texte, mesure, { ...coupe(), majuscules: $("maj").checked });
+  return M.lireStructure(texte).map(([e, ds]) => {
     const d = ds.flatMap(couperSiTrop);
     return [e, $("maj").checked ? d.map(M.majuscule) : d];
   });
@@ -216,6 +228,7 @@ function apercu() {
     }
   }
   $("apercu").replaceChildren(frag);
+  $("reduite").textContent = taille() < tailleChoisie() ? `réduite à ${taille()} pour ce chant` : "";
   viderSelection();
   if (trop) info(`${trop} diapo(s) encadrée(s) en rouge : un mot est trop long pour cette taille. Baissez la « Taille ».`, true);
 }
@@ -635,6 +648,7 @@ async function exporterTous() {
     try { creerFichier(c); faits++; await new Promise((r) => setTimeout(r, 400)); }
     catch (e) { erreurs.push(`${c.nom} : ${e.message}`); }
   }
+  apercu(); // remet la taille du chant affiché
   info(`${faits} chant(s) téléchargé(s).` + (erreurs.length ? " Échecs : " + erreurs.join(" ; ") : ""), !!erreurs.length);
 }
 
@@ -739,7 +753,7 @@ function noterProbleme(envoyer) {
 
 // ---------- démarrage ----------
 await verifierCredits();
-const garder = () => ecrire("reglages", { parDiapo: parDiapo(), taille: taille(), maj: $("maj").checked, sansMaj: $("sans-maj").checked, ortho: $("ortho").checked });
+const garder = () => ecrire("reglages", { parDiapo: parDiapo(), taille: tailleChoisie(), maj: $("maj").checked, sansMaj: $("sans-maj").checked, ortho: $("ortho").checked });
 montrerQui();
 const connu = UTILISATEURS.find((u) => u.nom === sessionStorage.getItem("profil"));
 if (connu) choisirUtilisateur(connu); // page rechargée
@@ -754,7 +768,7 @@ $("editeur").addEventListener("input", apercuPlusTard);
 $("editeur").addEventListener("paste", coller);
 $("editeur").addEventListener("change", completerEditeur);
 $("par-diapo").addEventListener("change", () => { garder(); redecouper(); });
-$("taille").addEventListener("change", () => { $("taille").value = taille(); garder(); apercu(); });
+$("taille").addEventListener("change", () => { $("taille").value = tailleChoisie(); garder(); apercu(); });
 $("maj").addEventListener("change", () => { garder(); apercu(); });
 for (const id of ["sans-maj", "ortho"]) $(id).addEventListener("change", () => { garder(); if ($(id).checked) relireTout(); else info("Les prochains chants ne seront pas changés. « ↶ Annuler » remet le texte d'avant dans celui-ci."); });
 $("defaire").addEventListener("click", defaire);
