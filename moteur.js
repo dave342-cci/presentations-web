@@ -608,6 +608,58 @@ export function couperJoliment(ligne, mesure, largeur = LARGEUR_SURE) {
 }
 
 export const majuscule = (d) => d.split("\n").map((l) => l.replace(/^([^\p{L}\p{N}_]*)([\p{L}\p{N}_])/u, (_, a, b) => a + b.toUpperCase())).join("\n");
+
+// ---------- texte tout en majuscules, fautes ----------
+const NOMS_PROPRES = new Map("Jésus Christ Dieu Seigneur Éternel Saint-Esprit Esprit Emmanuel Messie Sauveur Yahvé Yahweh Yeshoua Jéhovah Adonaï Elohim Sion Jérusalem Israël Juda Bethléem Golgotha Calvaire Marie Abraham Isaac Jacob David Moïse Noël Pâques"
+  .split(" ").map((n) => [sansAccents(n.toLowerCase()), n]));
+function sansAccents(t) { return t.normalize("NFD").replace(/\p{M}/gu, ""); }
+const horsEtiquettes = (texte, f) => texte.split("\n").map((l) => /^\s*\[.+\]\s*$/.test(l) ? l : f(l)).join("\n");
+
+export const sansMajuscules = (texte) => horsEtiquettes(texte.normalize("NFC"), (l) => /\p{Lu}{2}/u.test(l) && !/\p{Ll}/u.test(l) // une ligne déjà en minuscules ne change pas
+  ? majuscule(l.toLowerCase().replace(/saint-esprit|\p{L}+/gu, (m) => NOMS_PROPRES.get(sansAccents(m)) || m)) : l);
+
+const LETTRES = [..."abcdefghijklmnopqrstuvwxyzéèêëàâùûîïôç"], ACCENTS = { a: "aàâ", e: "eéèêë", i: "iîï", o: "oô", u: "uùû", c: "cç" };
+function accentsPossibles(mot, mots) { // « lumiere » -> [« lumière »]
+  if (NOMS_PROPRES.has(sansAccents(mot))) return [NOMS_PROPRES.get(sansAccents(mot)).toLowerCase()];
+  let r = [""];
+  for (const c of sansAccents(mot)) r = r.flatMap((d) => [...(ACCENTS[c] || c)].map((x) => d + x)).slice(0, 4000);
+  return r.filter((x) => mots.has(x) && !(/[^t]és?$/.test(x) && /es?$/.test(mot))); // « appele » : appelé ou appelle ? on ne tranche pas
+}
+function aUneLettre(mot, mots) { // une lettre en trop, oubliée, fausse, ou deux inversées
+  const r = new Set();
+  for (let i = 0; i <= mot.length; i++) {
+    const a = mot.slice(0, i), b = mot.slice(i);
+    r.add(a + b.slice(1)).add(a + (b[1] || "") + (b[0] || "") + b.slice(2));
+    for (const c of LETTRES) r.add(a + c + b).add(a + c + b.slice(1));
+  }
+  return [...r].filter((x) => mots.has(x));
+}
+
+// Corrige seulement les mots absents du dictionnaire qui n'ont qu'une correction possible ; les autres sont signalés (doutes).
+export function corriger(texte, mots) { // -> { texte, corriges: [« faux → juste »], doutes: [mot] }
+  texte = texte.normalize("NFC"); // certains PDF écrivent « é » en deux caractères
+  const connu = (m) => mots.has(m) || mots.has(m.replace(/œ/g, "oe")) || NOMS_PROPRES.get(sansAccents(m))?.toLowerCase() === m || /(.)\1\1/u.test(m);
+  const avis = new Map(); let vus = 0, etrangers = 0;
+  for (const mot of new Set(texte.replace(/^\s*\[.+\]\s*$/gm, "").match(/\p{L}+(?![\p{L}'’])/gu) || [])) {
+    const m = mot.toLowerCase();
+    if (m.length < 3) continue;
+    vus++;
+    if (connu(m)) continue;
+    let choix = accentsPossibles(m, mots);
+    if (!choix.length) {
+      etrangers++;
+      if (mot === m && m.length > 5) choix = aUneLettre(m, mots); // majuscule : peut-être un nom propre, on n'y touche pas
+    }
+    avis.set(mot, choix.length === 1 ? (mot === m ? choix[0] : mot === mot.toUpperCase() ? choix[0].toUpperCase() : choix[0][0].toUpperCase() + choix[0].slice(1)) : null);
+  }
+  if (etrangers > vus * 0.2) return { texte, corriges: [], doutes: [] }; // chant dans une autre langue
+  const sur = [...avis].filter(([, j]) => j);
+  return {
+    texte: horsEtiquettes(texte, (l) => l.replace(/\p{L}+(?![\p{L}'’])/gu, (m) => avis.get(m) || m)),
+    corriges: sur.map(([f, j]) => `${f} → ${j}`), doutes: [...avis].filter(([, j]) => !j).map(([f]) => f),
+  };
+}
+
 const INDICATION = /^\((instru[\p{L}\p{N}_]*|bis|x ?\d+|\d+ ?x)\)$/iu;
 
 export function nettoyer(l) {

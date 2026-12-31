@@ -1,11 +1,12 @@
 ﻿// Interface de « Présentations » (web). Le travail se fait dans ce navigateur : aucun envoi.
-import * as M from "./moteur.js?v=1.19";
+import * as M from "./moteur.js?v=1.20";
 
-const VERSION = "Version web 1.19";
+const VERSION = "Version web 1.20";
 const CREDITS = "© 2026 David Akpan · Tous droits réservés";
 const EMPREINTE_CREDITS = "f9916e8047e13f54f09c2c792f1b73393b6ae708cb8035b679de0d9ae00b5f80";
 const PDFJS = "https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/";
 const TESSERACT = "https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js";
+const MOTS = "https://cdn.jsdelivr.net/npm/an-array-of-french-words@2.0.0/index.json"; // le dictionnaire vient ici, les chants ne partent pas
 
 // ---------- utilisateurs : chacun a ses modèles, sa mémoire, ses réglages, sa bibliothèque (pas de mot de passe) ----------
 const LOGOS = {
@@ -71,7 +72,7 @@ function choisirUtilisateur(u) {
   $("profil").innerHTML = avatar(u, "avatar mini") + `<span>${echapper(u.nom)}<br><small class="doux">Changer</small></span>`;
   etat.modeles = lire("modeles", []); afficherModele();
   const r = lire("reglages", {});
-  $("par-diapo").value = +r.parDiapo === 4 ? 4 : 2; $("taille").value = r.taille || forme.taille; $("maj").checked = !!r.maj;
+  $("par-diapo").value = +r.parDiapo === 4 ? 4 : 2; $("taille").value = r.taille || forme.taille; $("maj").checked = !!r.maj; $("sans-maj").checked = !!r.sansMaj; $("ortho").checked = r.ortho !== false;
   etat.chants = []; etat.courant = -1;
   $("choix").replaceChildren(); $("editeur").value = ""; afficherBiblio();
   const gardes = Object.keys(localStorage).filter((k) => k.startsWith(cle("chant:"))).map((k) => JSON.parse(localStorage.getItem(k))).sort((a, b) => a.id - b.id);
@@ -171,13 +172,14 @@ function coller(ev) {
   const pdfs = [...(ev.clipboardData?.files || [])].filter((f) => CHANT.test(f.name));
   if (pdfs.length) { ev.preventDefault(); ouvrir(pdfs); return; } // le fichier lui-même a été copié
   const avant = $("editeur").value;
-  setTimeout(() => {
+  setTimeout(async () => {
     const colle = $("editeur").value.replace(/[\v\u2028\u2029]/g, "\n"); // Word : retours à la ligne « Maj + Entrée »
     if (!colle.trim() || /^\s*\[.+\]\s*$/m.test(colle)) return completerEditeur();
     const texte = etiquete(colle); // tout le texte est neuf : un nouveau chant
     $("editeur").value = avant;
-    ajouterChant({ nom: titreDe(texte) || nomPropre(M.lireStructure(texte)[0][1][0]) || "Chant", texte, reprises: reprisesDe(colle.split("\n")) });
-    info("Texte collé. Si vous avez le PDF ou le Word, ouvrez-le plutôt avec « ① Ouvrir des chants… » : le titre et les parties y sont mieux reconnus.");
+    const r = await relire(texte);
+    ajouterChant({ nom: titreDe(r.texte) || nomPropre(M.lireStructure(r.texte)[0][1][0]) || "Chant", ...r, reprises: reprisesDe(colle.split("\n")) });
+    info("Texte collé." + r.relu + " Si vous avez le PDF ou le Word, ouvrez-le plutôt avec « ① Ouvrir des chants… » : le titre et les parties y sont mieux reconnus.");
   });
 }
 
@@ -355,7 +357,7 @@ function appliquerDiapo(action) { // le type et le texte de la fenêtre sont tou
 function defaire() {
   const c = etat.chants[etat.courant], avant = c?.historique?.pop();
   if (!avant) return;
-  [$("editeur").value, c.manuel] = avant;
+  [$("editeur").value, c.manuel] = avant; c.relu = "";
   info("Dernière modification annulée.");
   apercu();
 }
@@ -447,10 +449,10 @@ async function ouvrir(fichiers) {
     attente(`Lecture de « ${f.name} » (${i + 1}/${fichiers.length})…\nUn PDF scanné peut prendre quelques secondes.`);
     try {
       const { lignes, ocr } = /\.docx$/i.test(f.name) ? { lignes: await M.lireDocx(new Uint8Array(await f.arrayBuffer())), ocr: false } : await lirePdf(f);
-      const texte = M.structurer(lignes, parDiapo(), memoire());
+      const r = await relire(M.structurer(lignes, parDiapo(), memoire()));
       const deja = etat.chants.findIndex((c) => c.source === f.name && c.texte === c.depart); // rouvert sans avoir été corrigé : le nouveau le remplace
       if (deja >= 0) retirer(deja);
-      ajouterChant({ nom: titreDe(texte) || f.name.replace(CHANT, ""), source: f.name, ocr, texte, reprises: reprisesDe(lignes) });
+      ajouterChant({ nom: titreDe(r.texte) || f.name.replace(CHANT, ""), source: f.name, ocr, ...r, reprises: reprisesDe(lignes) });
     } catch (e) { erreurs.push(`${f.name} : ${e.message}`); }
   }
   attente(null);
@@ -480,7 +482,7 @@ function changerChant() {
   if (!c) return;
   $("editeur").value = c.texte;
   info(`« ${c.nom} »${c.ocr ? " (PDF scanné : relisez bien le texte)" : ""} : vérifiez le découpage puis créez le fichier ProPresenter.`
-    + (c.reprises ? ` À répéter d'après le texte : ${c.reprises} (cochez les diapos, puis « Dupliquer »).` : ""));
+    + (c.reprises ? ` À répéter d'après le texte : ${c.reprises} (cochez les diapos, puis « Dupliquer »).` : "") + (c.relu || ""));
   apercu();
 }
 
@@ -506,6 +508,42 @@ function fermer() {
   if (etat.chants.length) return changerChant();
   $("editeur").value = ""; apercu();
   info("① Ouvrez un ou plusieurs chants (PDF ou Word).");
+}
+
+// ---------- majuscules et fautes : à l'ouverture, au collage, ou en cochant la case ----------
+let mots = null;
+async function relire(texte) { // -> { texte, relu (message), historique (texte d'avant) }
+  let neuf = $("sans-maj").checked ? M.sansMajuscules(texte) : texte, relu = "";
+  if ($("ortho").checked) {
+    const liste = (v) => v.slice(0, 8).join(", ") + (v.length > 8 ? "…" : "");
+    try {
+      if (!mots) {
+        const rep = await fetch(MOTS);
+        if (!rep.ok) throw new Error(rep.status);
+        mots = new Set(await rep.json());
+      }
+      const r = M.corriger(neuf, mots);
+      neuf = r.texte;
+      if (r.corriges.length) relu += ` Fautes corrigées : ${liste(r.corriges)} (« ↶ Annuler » remet le texte d'avant).`;
+      if (r.doutes.length) relu += ` Mots à vérifier : ${liste(r.doutes)}.`;
+    } catch { relu = " Correcteur indisponible : il lui faut internet."; }
+  }
+  return { texte: neuf, relu, historique: neuf === texte ? [] : [[texte, false]] };
+}
+
+async function relireTout() { // case cochée : les chants déjà ouverts aussi
+  relever();
+  for (const c of [...etat.chants]) {
+    const avant = c.texte, r = await relire(avant);
+    if (c.texte !== avant) continue; // modifié pendant le chargement du dictionnaire
+    c.relu = r.relu;
+    if (r.texte === avant) continue;
+    (c.historique ??= []).push([avant, !!c.manuel]);
+    if (c.depart === avant) c.depart = r.texte;
+    c.texte = r.texte; c.exporte = false; garderChant(c);
+    if (c === etat.chants[etat.courant]) $("editeur").value = c.texte;
+  }
+  if (etat.chants.length) changerChant();
 }
 
 function redecouper() { // autre nombre de lignes par diapo : les parties et les corrections restent
@@ -701,7 +739,7 @@ function noterProbleme(envoyer) {
 
 // ---------- démarrage ----------
 await verifierCredits();
-const garder = () => ecrire("reglages", { parDiapo: parDiapo(), taille: taille(), maj: $("maj").checked });
+const garder = () => ecrire("reglages", { parDiapo: parDiapo(), taille: taille(), maj: $("maj").checked, sansMaj: $("sans-maj").checked, ortho: $("ortho").checked });
 montrerQui();
 const connu = UTILISATEURS.find((u) => u.nom === sessionStorage.getItem("profil"));
 if (connu) choisirUtilisateur(connu); // page rechargée
@@ -718,6 +756,7 @@ $("editeur").addEventListener("change", completerEditeur);
 $("par-diapo").addEventListener("change", () => { garder(); redecouper(); });
 $("taille").addEventListener("change", () => { $("taille").value = taille(); garder(); apercu(); });
 $("maj").addEventListener("change", () => { garder(); apercu(); });
+for (const id of ["sans-maj", "ortho"]) $(id).addEventListener("change", () => { garder(); if ($(id).checked) relireTout(); else info("Les prochains chants ne seront pas changés. « ↶ Annuler » remet le texte d'avant dans celui-ci."); });
 $("defaire").addEventListener("click", defaire);
 $("sel-type").addEventListener("change", (e) => changerTypes(selection, e.target.value));
 $("sel-partie").addEventListener("click", etendreSelection);
